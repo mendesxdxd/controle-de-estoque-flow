@@ -163,17 +163,22 @@ function gerarFechamento(rows: EstoqueAtualRow[], movimentacoes: Movimentacao[],
     );
   });
 
-  function linhasPorNota(tipo: "entrada" | "saida"): string[] {
-    const porNota: Record<string, { nota: string | null; itens: string[] }> = {};
-    const semNota: string[] = [];
+  function paletesDe(m: Movimentacao): number {
+    const cxPal = m.produtos?.caixas_por_palete ?? null;
+    return cxPal ? Math.round(m.quantidade / cxPal) : m.quantidade;
+  }
+
+  function linhasPorNota(tipo: "entrada" | "saida"): { linhas: string[]; totalPaletes: number } {
+    const porNota: Record<string, { nota: string; produtos: Map<string, number> }> = {};
+    const semNota = new Map<string, number>();
+    let totalPaletes = 0;
 
     movsHoje
       .filter((m) => m.tipo === tipo)
       .forEach((m) => {
-        const cxPal = m.produtos?.caixas_por_palete ?? null;
-        const paletes = cxPal ? Math.round(m.quantidade / cxPal) : m.quantidade;
+        const paletes = paletesDe(m);
+        totalPaletes += paletes;
         const nome = m.produtos?.nome?.toUpperCase() ?? "DESCONHECIDO";
-        const item = `${paletes} PALETES DE ${nome}`;
 
         // A saida agrupa pela OF do carregamento; nota_fiscal, numa saida,
         // guarda a OF de origem do estoque e listaria uma linha por nota.
@@ -181,23 +186,30 @@ function gerarFechamento(rows: EstoqueAtualRow[], movimentacoes: Movimentacao[],
         // era ali que a OF de saida era digitada no sistema anterior.
         const chave = tipo === "saida" ? m.of_saida ?? m.nota_fiscal : m.nota_fiscal;
 
+        // Varias baixas/entradas do mesmo produto na mesma nota somam numa
+        // linha so -- antes cada movimentacao virava um pedaco separado
+        // (ex: "1 PALETES / 17 PALETES / 2 PALETES" em vez de "22 PALETES").
         if (chave) {
-          if (!porNota[chave]) porNota[chave] = { nota: chave, itens: [] };
-          porNota[chave].itens.push(item);
+          if (!porNota[chave]) porNota[chave] = { nota: chave, produtos: new Map() };
+          porNota[chave].produtos.set(nome, (porNota[chave].produtos.get(nome) ?? 0) + paletes);
         } else {
-          semNota.push(`• ${item}`);
+          semNota.set(nome, (semNota.get(nome) ?? 0) + paletes);
         }
       });
 
-    const linhasNota = Object.values(porNota).map(
-      ({ nota, itens }) => `${nota} - ${itens.join(" / ")}`
+    const linhasNota = Object.values(porNota).map(({ nota, produtos }) => {
+      const itens = Array.from(produtos.entries()).map(([nome, pal]) => `${pal} PALETES DE ${nome}`);
+      return `${nota} - ${itens.join(" / ")}`;
+    });
+    const linhasSemNota = Array.from(semNota.entries()).map(
+      ([nome, pal]) => `• ${pal} PALETES DE ${nome}`
     );
 
-    return [...linhasNota, ...semNota];
+    return { linhas: [...linhasNota, ...linhasSemNota], totalPaletes };
   }
 
-  const linhasEntradas = linhasPorNota("entrada");
-  const linhasSaidas = linhasPorNota("saida");
+  const { linhas: linhasEntradas, totalPaletes: totalEntradas } = linhasPorNota("entrada");
+  const { linhas: linhasSaidas, totalPaletes: totalSaidas } = linhasPorNota("saida");
 
   if (linhasEntradas.length === 0) linhasEntradas.push("• Nenhuma");
   if (linhasSaidas.length === 0) linhasSaidas.push("• Nenhuma");
@@ -230,6 +242,8 @@ function gerarFechamento(rows: EstoqueAtualRow[], movimentacoes: Movimentacao[],
     `*FECHAMENTO ${tenantNome.toUpperCase()} - ${hojeStr}*`,
     ``,
     `📦 Movimentação do dia`,
+    `Total de entradas: ${totalEntradas.toLocaleString("pt-BR")} paletes`,
+    `Total de saídas: ${totalSaidas.toLocaleString("pt-BR")} paletes`,
     ``,
     `Entradas:`,
     ...linhasEntradas,
