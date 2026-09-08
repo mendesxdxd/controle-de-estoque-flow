@@ -1,6 +1,7 @@
 ﻿import { createClient } from "@/lib/supabase/server";
 import { getTenant } from "@/lib/tenant";
 import { Movimentacao, Produto } from "@/types";
+import AvisoTruncado from "@/components/shared/AvisoTruncado";
 import PorProduto from "./PorProduto";
 
 export default async function PorProdutoPage() {
@@ -8,10 +9,11 @@ export default async function PorProdutoPage() {
   const tenant = await getTenant();
   if (!tenant) return null;
 
-  const [{ data: movimentacoes }, { data: produtos }] = await Promise.all([
+  // count exato para a tela avisar quando o limite cortar historico.
+  const [{ data: movimentacoes, count: totalMovimentacoes }, { data: produtos }] = await Promise.all([
     supabase
       .from("movimentacoes")
-      .select("*, produtos(id, nome, unidade)")
+      .select("*, produtos(id, nome, unidade)", { count: "exact" })
       .eq("tenant_id", tenant.id)
       .or("observacao.neq.AJUSTE_INICIAL,observacao.is.null")
       .order("created_at", { ascending: false })
@@ -25,6 +27,11 @@ export default async function PorProdutoPage() {
 
   return (
     <div className="flex flex-col gap-8">
+      <AvisoTruncado
+        carregadas={movimentacoes?.length ?? 0}
+        total={totalMovimentacoes ?? null}
+        registro="movimentações"
+      />
       <PorProduto
         movimentacoes={(movimentacoes as Movimentacao[]) ?? []}
         produtos={(produtos as Produto[]) ?? []}
