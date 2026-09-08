@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
 import { OrdemFrete, NotaSaldo, Nota } from "@/types";
+import { paletesOuCaixas } from "@/lib/estoque";
 import { editarValorNota } from "./actions";
+import { formatarNumero as fmt, formatarMoeda as fmtMoeda } from "@/lib/utils";
 
 type Props = {
   ofsIniciais: OrdemFrete[];
@@ -43,17 +45,7 @@ type Grupo = {
 
 type Aba = "saldo" | "usadas" | "todos";
 
-function fmt(n: number) {
-  return Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-}
 
-function fmtMoeda(n: number) {
-  return Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
-
-function paletesDe(caixas: number, cxp: number | null) {
-  return cxp && cxp > 0 ? caixas / cxp : caixas;
-}
 
 /**
  * Tela de consulta: saldo disponivel por produto e por OF.
@@ -140,9 +132,9 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
           inicialCx,
           baixadoCx,
           saldoCx,
-          inicialPal: paletesDe(inicialCx, cxp),
-          baixadoPal: paletesDe(baixadoCx, cxp),
-          saldoPal: paletesDe(saldoCx, cxp),
+          inicialPal: paletesOuCaixas(inicialCx, cxp),
+          baixadoPal: paletesOuCaixas(baixadoCx, cxp),
+          saldoPal: paletesOuCaixas(saldoCx, cxp),
           valorUnitario,
           valorSaldo: saldoCx * valorUnitario,
         };

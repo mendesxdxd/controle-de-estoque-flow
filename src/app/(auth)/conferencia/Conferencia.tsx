@@ -4,8 +4,10 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
 import { OrdemFrete, Produto } from "@/types";
+import { paletesOuCaixas } from "@/lib/estoque";
 import { estornarCarregamento, estornarSaida, excluirOF } from "@/app/(auth)/ordens-frete/actions";
 import Toast from "@/components/shared/Toast";
+import { formatarNumero as fmt } from "@/lib/utils";
 
 /** Baixa com a nota, o produto e a OF de origem embutidos. */
 export type BaixaDetalhada = {
@@ -40,9 +42,6 @@ type Carregamento = {
   totalPal: number;
 };
 
-function fmt(n: number) {
-  return Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-}
 
 function fmtData(iso: string) {
   return new Date(iso).toLocaleString("pt-BR", {
@@ -50,9 +49,6 @@ function fmtData(iso: string) {
   });
 }
 
-function paletesDe(caixas: number, cxp: number | null | undefined) {
-  return cxp && cxp > 0 ? caixas / cxp : caixas;
-}
 
 export default function Conferencia({ ofs, baixas, role }: Props) {
   const router = useRouter();
@@ -91,7 +87,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
         mapa.set(chave, grupo);
       }
       grupo.itens.push(b);
-      grupo.totalPal += paletesDe(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
+      grupo.totalPal += paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
       if (b.created_at > grupo.createdAt) grupo.createdAt = b.created_at;
     }
     return [...mapa.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -141,7 +137,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
   }
 
   async function handleEstornarItem(b: BaixaDetalhada) {
-    const pal = paletesDe(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
+    const pal = paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
     if (!confirm(`Estornar esta saída?\n\n${fmt(pal)} paletes voltam para o saldo da nota.`)) return;
 
     setProcessando(b.id);
@@ -269,7 +265,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                           <td className="td-num text-brand-light text-xs">{b.notas?.ofs?.numero ?? "—"}</td>
                           <td className="td-num text-brand-light text-xs">{b.notas?.numero ?? "—"}</td>
                           <td className="td-num text-right text-white text-sm">
-                            {fmt(paletesDe(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))}
+                            {fmt(paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))}
                           </td>
                           <td className="text-right">
                             {podeEstornar && (
@@ -358,7 +354,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                               <td className="td-num text-brand-light text-xs">{n.numero ?? "—"}</td>
                               <td className="td-num text-brand-light text-xs">{n.nf_palete ?? "—"}</td>
                               <td className="td-num text-right text-white text-sm">
-                                {fmt(paletesDe(Number(n.quantidade_inicial), cxp))} pal
+                                {fmt(paletesOuCaixas(Number(n.quantidade_inicial), cxp))} pal
                                 <span className="block text-[10px] text-brand-muted">
                                   {fmt(Number(n.quantidade_inicial))} cx
                                 </span>

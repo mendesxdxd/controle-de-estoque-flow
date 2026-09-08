@@ -3,8 +3,10 @@
 import { useMemo, useState } from "react";
 import { Icon } from "@iconify/react";
 import { OrdemFrete, NotaSaldo } from "@/types";
+import { caixasDe, paletesOuCaixas } from "@/lib/estoque";
 import { registrarSaidaMultiNota } from "@/app/(auth)/ordens-frete/actions";
 import Manifesto, { ManifestoItem } from "./Manifesto";
+import { formatarNumero as fmt, formatarMoeda as fmtMoeda } from "@/lib/utils";
 
 type Props = {
   ofs: OrdemFrete[];
@@ -37,22 +39,8 @@ type LinhaSaida = {
   quantidade: string;
 };
 
-function fmt(n: number) {
-  return Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-}
 
-function fmtMoeda(n: number) {
-  return Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
 
-function paletesDe(caixas: number, cxp: number | null) {
-  return cxp && cxp > 0 ? caixas / cxp : caixas;
-}
-
-/** Sem caixas por palete a quantidade ja e a propria unidade de estoque. */
-function caixasDe(paletes: number, cxp: number | null) {
-  return cxp && cxp > 0 ? paletes * cxp : paletes;
-}
 
 let seqLinha = 0;
 function novaLinha(): LinhaSaida {
@@ -128,7 +116,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   /** Saldo da nota da linha, em paletes. */
   function saldoDaLinha(linha: LinhaSaida): number {
     const nota = notaPorId.get(linha.notaId);
-    return nota ? paletesDe(nota.saldoCx, nota.cxp) : 0;
+    return nota ? paletesOuCaixas(nota.saldoCx, nota.cxp) : 0;
   }
 
   function excedeuLinha(linha: LinhaSaida): boolean {
@@ -149,7 +137,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
         nfProduto: nota.nfProduto,
         nfPalete: nota.nfPalete,
         quantidade: qtd,
-        detalhe: `OF ${nota.ofNumero}${nota.cxp && qtd > 0 ? ` · = ${fmt(qtd * nota.cxp)} cx` : ""}`,
+        detalhe: `OF ${nota.ofNumero}${nota.cxp && qtd > 0 ? ` · = ${fmt(caixasDe(qtd, nota.cxp))} cx` : ""}`,
       };
     });
 
@@ -196,7 +184,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
       const qtd = Number(linha.quantidade);
       return {
         nota_id: linha.notaId,
-        quantidade: nota.cxp && nota.cxp > 0 ? qtd * nota.cxp : qtd,
+        quantidade: caixasDe(qtd, nota.cxp),
       };
     });
 
@@ -322,7 +310,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                         <option key={n.notaId} value={n.notaId}>
                           OF {n.ofNumero}
                           {n.nfProduto ? ` • NF ${n.nfProduto}` : ""}
-                          {n.nfPalete ? ` • PAL ${n.nfPalete}` : ""} • {fmt(paletesDe(n.saldoCx, n.cxp))} pal
+                          {n.nfPalete ? ` • PAL ${n.nfPalete}` : ""} • {fmt(paletesOuCaixas(n.saldoCx, n.cxp))} pal
                           {n.valorUnitario > 0 ? ` • ${fmtMoeda(n.valorUnitario)}/cx` : ""}
                         </option>
                       ))}
@@ -367,7 +355,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                     </span>
                     {nota.cxp && qtd > 0 && (
                       <span className="text-[10px] font-mono text-brand-primary">
-                        = {fmt(qtd * nota.cxp)} caixas
+                        = {fmt(caixasDe(qtd, nota.cxp))} caixas
                       </span>
                     )}
                     {nota.valorUnitario > 0 && qtd > 0 && (

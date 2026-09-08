@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Icon } from "@iconify/react";
+import { formatarMoeda, formatarNumero as fmt } from "@/lib/utils";
 
 export type ManifestoItem = {
   produto: string | null;
@@ -27,9 +28,6 @@ type Props = {
   aviso?: string | null;
 };
 
-function fmt(n: number) {
-  return Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-}
 
 // A data do registro e "agora", mas o fuso do servidor e o do navegador podem cair
 // em dias diferentes. Resolver so no cliente evita divergencia na hidratacao.
@@ -152,9 +150,7 @@ export default function Manifesto({
               total da carga
             </span>
           </div>
-          <span className="manifesto-total">
-            {valorTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-          </span>
+          <span className="manifesto-total">{formatarMoeda(valorTotal)}</span>
         </div>
       )}
 
