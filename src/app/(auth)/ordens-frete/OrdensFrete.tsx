@@ -36,7 +36,12 @@ type Grupo = {
   notas: NotaEnriquecida[];
   saldoPalTotal: number;
   valorSaldoTotal: number;
+  /** Total recebido nas notas visiveis: e o numero que importa na aba "Usadas",
+   *  onde o saldo e sempre zero. */
+  recebidoPalTotal: number;
 };
+
+type Aba = "saldo" | "usadas" | "todos";
 
 function fmt(n: number) {
   return Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
@@ -58,7 +63,7 @@ function paletesDe(caixas: number, cxp: number | null) {
 export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }: Props) {
   const router = useRouter();
   const [busca, setBusca] = useState("");
-  const [filtro, setFiltro] = useState<"saldo" | "todos">("saldo");
+  const [filtro, setFiltro] = useState<Aba>("saldo");
   const [gruposAbertos, setGruposAbertos] = useState<Set<string>>(new Set());
   const [editando, setEditando] = useState<string | null>(null);
   const [valorInput, setValorInput] = useState("");
@@ -114,7 +119,16 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
         const unidade = nota.produtos?.unidade ?? "cx";
 
         if (!map.has(key)) {
-          map.set(key, { key, nome, unidade, cxp, notas: [], saldoPalTotal: 0, valorSaldoTotal: 0 });
+          map.set(key, {
+            key,
+            nome,
+            unidade,
+            cxp,
+            notas: [],
+            saldoPalTotal: 0,
+            valorSaldoTotal: 0,
+            recebidoPalTotal: 0,
+          });
         }
         const grupo = map.get(key)!;
         const item: NotaEnriquecida = {
@@ -135,6 +149,7 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
         grupo.notas.push(item);
         grupo.saldoPalTotal += item.saldoPal;
         grupo.valorSaldoTotal += item.valorSaldo;
+        grupo.recebidoPalTotal += item.inicialPal;
       }
     }
     const arr = [...map.values()];
@@ -146,17 +161,41 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
   const gruposFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
     return grupos
-      .filter((g) => (filtro === "saldo" ? g.saldoPalTotal > 0 : true))
       .map((g) => {
-        if (!termo) return g;
-        if (g.nome.toLowerCase().includes(termo)) return g;
-        const notas = g.notas.filter(
-          (n) =>
-            n.ofNumero.toLowerCase().includes(termo) ||
-            (n.nota.numero ?? "").toLowerCase().includes(termo) ||
-            (n.nota.nf_palete ?? "").toLowerCase().includes(termo)
-        );
-        return notas.length > 0 ? { ...g, notas } : null;
+        // A aba decide quais notas aparecem dentro do produto: assim que uma
+        // nota zera, ela sai da lista viva e passa a existir so em "Usadas".
+        const notasDaAba =
+          filtro === "saldo"
+            ? g.notas.filter((n) => n.saldoPal > 0)
+            : filtro === "usadas"
+              ? g.notas.filter((n) => n.saldoPal <= 0)
+              : g.notas;
+
+        if (notasDaAba.length === 0) return null;
+
+        // Buscar pelo nome do produto mantem as notas da aba inteiras; buscar
+        // por OF/NF reduz a lista aquelas que casam.
+        const notas =
+          !termo || g.nome.toLowerCase().includes(termo)
+            ? notasDaAba
+            : notasDaAba.filter(
+                (n) =>
+                  n.ofNumero.toLowerCase().includes(termo) ||
+                  (n.nota.numero ?? "").toLowerCase().includes(termo) ||
+                  (n.nota.nf_palete ?? "").toLowerCase().includes(termo)
+              );
+
+        if (notas.length === 0) return null;
+
+        // Os totais do cabecalho seguem o que esta visivel, senao a soma
+        // contaria notas que a aba escondeu.
+        return {
+          ...g,
+          notas,
+          saldoPalTotal: notas.reduce((acc, n) => acc + n.saldoPal, 0),
+          valorSaldoTotal: notas.reduce((acc, n) => acc + n.valorSaldo, 0),
+          recebidoPalTotal: notas.reduce((acc, n) => acc + n.inicialPal, 0),
+        };
       })
       .filter((g): g is Grupo => g !== null);
   }, [grupos, busca, filtro]);
@@ -216,6 +255,7 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
         <div className="seg" role="group" aria-label="Filtrar produtos">
           {([
             { valor: "saldo", rotulo: "Com saldo" },
+            { valor: "usadas", rotulo: "Usadas" },
             { valor: "todos", rotulo: "Todos" },
           ] as const).map((op) => (
             <button
@@ -237,7 +277,11 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
           <p className="py-11 px-4 text-center font-mono text-[13px] text-brand-label">
             {busca
               ? "Nenhum produto encontrado para essa busca."
-              : "Nenhum produto com saldo disponível."}
+              : filtro === "usadas"
+                ? "Nenhuma nota finalizada ainda."
+                : filtro === "saldo"
+                  ? "Nenhum produto com saldo disponível."
+                  : "Nenhuma nota lançada ainda."}
           </p>
         </div>
       ) : (
@@ -248,6 +292,8 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
               const zerado = grupo.saldoPalTotal <= 0;
               const comSaldo = grupo.notas.filter((n) => n.saldoPal > 0).length;
               const qtdOfs = grupo.notas.length;
+              const ofPlural = qtdOfs === 1 ? "OF" : "OFs";
+              const usadas = filtro === "usadas";
 
               return (
                 <div key={grupo.key} className="saldo-linha">
@@ -266,17 +312,24 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
                           de sm, onde ha largura sobrando. */}
                       <span className="saldo-nome sm:truncate">{grupo.nome}</span>
                       <span className="saldo-meta">
-                        {qtdOfs} {qtdOfs === 1 ? "OF" : "OFs"} ·{" "}
-                        {zerado ? "sem saldo" : `${comSaldo} com saldo`}
+                        {usadas
+                          ? `${qtdOfs} ${ofPlural} ${qtdOfs === 1 ? "usada" : "usadas"}`
+                          : filtro === "saldo"
+                            ? `${qtdOfs} ${ofPlural} com saldo`
+                            : `${qtdOfs} ${ofPlural} · ${zerado ? "sem saldo" : `${comSaldo} com saldo`}`}
                       </span>
                     </span>
 
                     <span className="text-right">
-                      <span className="kpi-rotulo hidden sm:block">Paletes disp.</span>
-                      <span className="saldo-total block" data-zerado={zerado}>
-                        {fmt(grupo.saldoPalTotal)}
+                      {/* Em "Usadas" o saldo e sempre zero: o numero util ali e
+                          quanto ja passou por essas notas. */}
+                      <span className="kpi-rotulo hidden sm:block">
+                        {usadas ? "Paletes usados" : "Paletes disp."}
                       </span>
-                      {grupo.valorSaldoTotal > 0 && (
+                      <span className="saldo-total block" data-zerado={zerado}>
+                        {fmt(usadas ? grupo.recebidoPalTotal : grupo.saldoPalTotal)}
+                      </span>
+                      {!usadas && grupo.valorSaldoTotal > 0 && (
                         <span className="block font-mono text-[11px] text-brand-light">
                           {fmtMoeda(grupo.valorSaldoTotal)}
                         </span>
