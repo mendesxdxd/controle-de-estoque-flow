@@ -21,7 +21,8 @@ type Props = {
   total: number;
   /** Unidade do total: a entrada e lancada em caixas, a saida em paletes. */
   unidade: "caixas" | "paletes";
-  /** Valor total da carga (R$). Opcional: so aparece na entrada. */
+  /** Valor total da carga (R$). Na entrada vem do que foi digitado; na saida,
+   *  do R$/cx da nota de origem de cada linha. */
   valorTotal?: number | null;
   aviso?: string | null;
 };

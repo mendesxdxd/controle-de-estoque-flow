@@ -20,8 +20,11 @@ type NotaDisp = {
   ofId: string;
   ofNumero: string;
   nfProduto: string | null;
+  nfPalete: string | null;
   cxp: number | null;
   saldoCx: number;
+  /** R$ por caixa, informado na entrada da carga. */
+  valorUnitario: number;
 };
 
 /** Uma linha do carregamento: qual produto, de qual nota e quanto sai dela. */
@@ -38,8 +41,17 @@ function fmt(n: number) {
   return Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
 }
 
+function fmtMoeda(n: number) {
+  return Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
 function paletesDe(caixas: number, cxp: number | null) {
   return cxp && cxp > 0 ? caixas / cxp : caixas;
+}
+
+/** Sem caixas por palete a quantidade ja e a propria unidade de estoque. */
+function caixasDe(paletes: number, cxp: number | null) {
+  return cxp && cxp > 0 ? paletes * cxp : paletes;
 }
 
 let seqLinha = 0;
@@ -75,8 +87,10 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
           ofId: of.id,
           ofNumero: of.numero,
           nfProduto: n.numero,
+          nfPalete: n.nf_palete,
           cxp: n.produtos?.caixas_por_palete ?? null,
           saldoCx,
+          valorUnitario: Number(n.valor_unitario ?? 0),
         });
       }
     }
@@ -133,10 +147,19 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
       return {
         produto: nota.produtoNome,
         nfProduto: nota.nfProduto,
+        nfPalete: nota.nfPalete,
         quantidade: qtd,
         detalhe: `OF ${nota.ofNumero}${nota.cxp && qtd > 0 ? ` · = ${fmt(qtd * nota.cxp)} cx` : ""}`,
       };
     });
+
+  // Valor da carga que esta saindo: o R$/cx vem da nota de entrada de cada linha.
+  const valorTotal = linhas.reduce((soma, l) => {
+    const nota = notaPorId.get(l.notaId);
+    if (!nota || nota.valorUnitario <= 0) return soma;
+    const qtd = Number(l.quantidade) || 0;
+    return soma + caixasDe(qtd, nota.cxp) * nota.valorUnitario;
+  }, 0);
 
   async function handleSubmit(e: React.SyntheticEvent) {
     e.preventDefault();
@@ -298,7 +321,9 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                       {opcoesNota.map((n) => (
                         <option key={n.notaId} value={n.notaId}>
                           OF {n.ofNumero}
-                          {n.nfProduto ? ` • NF ${n.nfProduto}` : ""} • {fmt(paletesDe(n.saldoCx, n.cxp))} pal
+                          {n.nfProduto ? ` • NF ${n.nfProduto}` : ""}
+                          {n.nfPalete ? ` • PAL ${n.nfPalete}` : ""} • {fmt(paletesDe(n.saldoCx, n.cxp))} pal
+                          {n.valorUnitario > 0 ? ` • ${fmtMoeda(n.valorUnitario)}/cx` : ""}
                         </option>
                       ))}
                     </select>
@@ -343,6 +368,11 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                     {nota.cxp && qtd > 0 && (
                       <span className="text-[10px] font-mono text-brand-primary">
                         = {fmt(qtd * nota.cxp)} caixas
+                      </span>
+                    )}
+                    {nota.valorUnitario > 0 && qtd > 0 && (
+                      <span className="text-[10px] font-mono text-brand-light">
+                        = {fmtMoeda(caixasDe(qtd, nota.cxp) * nota.valorUnitario)}
                       </span>
                     )}
                   </div>
@@ -392,6 +422,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
         itens={itensManifesto}
         total={totalPaletes}
         unidade="paletes"
+        valorTotal={valorTotal}
         aviso={algumaExcede ? "Alguma linha excede o saldo da nota." : null}
       />
     </div>
