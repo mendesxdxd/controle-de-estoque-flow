@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { Icon } from "@iconify/react";
-import { Produto } from "@/types";
+import { PaleteTipo, Produto } from "@/types";
 import { criarEntradaOF } from "@/app/(auth)/ordens-frete/actions";
-import Manifesto, { ManifestoItem } from "./Manifesto";
+import { descreverDivergencia, sugerirNfPalete } from "@/lib/paletes";
+import Manifesto, { ManifestoItem, ManifestoPalete } from "./Manifesto";
 
 type ItemForm = {
   // id estavel de UI: a key precisa acompanhar a linha, nao a posicao, senao
@@ -12,9 +13,9 @@ type ItemForm = {
   uid: number;
   produto_id: string;
   numero: string;
-  nfPalete: string;
+  // Sempre em CAIXAS. Palete e lancado so na secao da nota de palete, para a
+  // contagem nao aparecer em dois lugares.
   quantidade: string;
-  unidade: "cx" | "palete";
   // Valor unitario por CAIXA da carga (R$), informado na chegada.
   valor: string;
 };
@@ -28,35 +29,60 @@ type Props = {
 
 let seqItem = 0;
 function novoItem(): ItemForm {
-  return { uid: seqItem++, produto_id: "", numero: "", nfPalete: "", quantidade: "1", unidade: "cx", valor: "" };
+  return { uid: seqItem++, produto_id: "", numero: "", quantidade: "", valor: "" };
 }
 
-export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar, onSucesso }: Props) {
+/** Linha que o usuario nem comecou a preencher. */
+function itemVazio(item: ItemForm): boolean {
+  return !item.produto_id && !item.numero.trim() && !item.quantidade.trim() && !item.valor.trim();
+}
+
+function inteiroNaoNegativo(valor: string): number | null {
+  if (!/^\d+$/.test(valor.trim())) return null;
+  return Number(valor.trim());
+}
+
+export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Props) {
   const [numeroOF, setNumeroOF] = useState("");
   const [transportadora, setTransportadora] = useState<"MA TRANSP" | "OUTRAS" | "">("");
   const [itens, setItens] = useState<ItemForm[]>(() => [novoItem()]);
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
 
+  // Nota de palete: o CHEP escrito na NF e o que precisa de saida depois; o
+  // fisico (o que o caminhao trouxe de verdade) fica so anotado.
+  const [nfPalete, setNfPalete] = useState("");
+  const [chepNota, setChepNota] = useState("");
+  // null = acompanhar a soma dos paletes dos produtos ate o usuario digitar.
+  const [fisicoQtd, setFisicoQtd] = useState<string | null>(null);
+  const [fisicoTipo, setFisicoTipo] = useState<PaleteTipo>("PBR");
+
   function atualizarItem(index: number, campo: keyof ItemForm, valor: string) {
-    setItens((prev) => prev.map((item, i) => {
-      if (i !== index) return item;
-      if (campo === "produto_id") {
-        const prod = produtos.find((p) => p.id === valor);
-        return { ...item, produto_id: valor, unidade: prod?.caixas_por_palete ? "palete" : "cx" };
-      }
-      return { ...item, [campo]: valor };
-    }));
+    setItens((prev) => prev.map((item, i) => (i === index ? { ...item, [campo]: valor } : item)));
   }
 
   function calcularQtdCaixas(item: ItemForm): number {
-    const produto = produtos.find((p) => p.id === item.produto_id);
-    const qtd = parseInt(item.quantidade) || 0;
-    if (item.unidade === "palete" && produto?.caixas_por_palete) {
-      return qtd * produto.caixas_por_palete;
-    }
-    return qtd;
+    return parseInt(item.quantidade) || 0;
   }
+
+  /** Paletes fisicos que a linha ocupa (palete incompleto ainda e um palete). */
+  function paletesDaLinha(item: ItemForm): number {
+    const produto = produtos.find((p) => p.id === item.produto_id);
+    if (!produto?.caixas_por_palete) return 0;
+    return Math.ceil(calcularQtdCaixas(item) / produto.caixas_por_palete);
+  }
+
+  const sugestaoFisico = itens.reduce((soma, item) => soma + paletesDaLinha(item), 0);
+  const fisicoValor = fisicoQtd ?? (sugestaoFisico > 0 ? String(sugestaoFisico) : "");
+  const temPalete = !!(nfPalete.trim() || chepNota.trim());
+  const sugestaoNf = sugerirNfPalete(itens.find((i) => i.numero.trim())?.numero);
+
+  const chepNum = inteiroNaoNegativo(chepNota);
+  const fisicoNum = inteiroNaoNegativo(fisicoValor);
+  const divergencia =
+    temPalete && chepNum !== null
+      ? descreverDivergencia({ chepNota: chepNum, fisicoQuantidade: fisicoNum, fisicoTipo })
+      : null;
 
   async function handleSubmit(e: React.SyntheticEvent) {
     e.preventDefault();
@@ -67,13 +93,22 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
       return;
     }
 
-    for (const item of itens) {
+    // Com nota de palete a entrada pode ser so de paletes (vieram vazios): a
+    // linha de produto que ninguem tocou nao conta.
+    const itensValidos = temPalete ? itens.filter((i) => !itemVazio(i)) : itens;
+
+    if (itensValidos.length === 0 && !temPalete) {
+      setErro("Adicione um produto ou uma nota de palete.");
+      return;
+    }
+
+    for (const item of itensValidos) {
       if (!item.produto_id) {
         setErro("Selecione o produto em todas as linhas.");
         return;
       }
       if (!parseInt(item.quantidade) || parseInt(item.quantidade) <= 0) {
-        setErro("A quantidade de cada produto deve ser maior que zero.");
+        setErro("A quantidade de caixas de cada produto deve ser maior que zero.");
         return;
       }
       if (!(parseFloat(item.valor) > 0)) {
@@ -82,25 +117,60 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
       }
     }
 
+    if (temPalete) {
+      if (!nfPalete.trim()) {
+        setErro("Informe o número da NF de palete.");
+        return;
+      }
+      if (chepNum === null) {
+        setErro("Informe quantos paletes CHEP estão escritos na NF de palete (pode ser 0).");
+        return;
+      }
+      if (fisicoValor.trim() && fisicoNum === null) {
+        setErro("A quantidade de paletes que chegou no físico deve ser um número inteiro.");
+        return;
+      }
+    }
+
     type NotaPayload = {
-      tipo: "produto";
+      tipo: "produto" | "palete";
       numero: string | null;
       nf_palete: string | null;
       produto_id: string | null;
       quantidade_inicial: number;
       valor_unitario: number;
+      fisico_quantidade?: number | null;
+      fisico_tipo?: PaleteTipo | null;
       observacao: string | null;
     };
 
-    const notas: NotaPayload[] = itens.map((item) => ({
+    const nfPaleteLimpa = nfPalete.trim() || null;
+
+    const notas: NotaPayload[] = itensValidos.map((item) => ({
       tipo: "produto",
       numero: item.numero.trim() || null,
-      nf_palete: item.nfPalete.trim() || null,
+      // Continua anotada no produto para as telas e buscas que ja mostram
+      // "NF pal" ao lado de cada produto.
+      nf_palete: nfPaleteLimpa,
       produto_id: item.produto_id,
       quantidade_inicial: calcularQtdCaixas(item),
       valor_unitario: parseFloat(item.valor) || 0,
-      observacao: item.unidade === "palete" ? `${parseInt(item.quantidade)} palete(s)` : null,
+      observacao: null,
     }));
+
+    if (temPalete && chepNum !== null) {
+      notas.push({
+        tipo: "palete",
+        numero: nfPaleteLimpa,
+        nf_palete: null,
+        produto_id: null,
+        quantidade_inicial: chepNum,
+        valor_unitario: 0,
+        fisico_quantidade: fisicoNum,
+        fisico_tipo: fisicoNum !== null ? fisicoTipo : null,
+        observacao: null,
+      });
+    }
 
     setSalvando(true);
     try {
@@ -127,18 +197,26 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
     () =>
       itens.map((item) => {
         const produto = produtos.find((p) => p.id === item.produto_id);
-        const qtdNum = parseInt(item.quantidade) || 0;
+        const pal = paletesDaLinha(item);
         return {
           produto: produto?.nome ?? null,
           nfProduto: item.numero.trim() || null,
-          nfPalete: item.nfPalete.trim() || null,
           quantidade: calcularQtdCaixas(item),
-          detalhe: item.unidade === "palete" && qtdNum > 0 ? `${qtdNum} palete(s)` : null,
+          detalhe: pal > 0 ? `≈ ${pal} pal` : null,
         };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [itens, produtos]
   );
+
+  const paletesManifesto: ManifestoPalete[] = temPalete
+    ? [{
+        nf: nfPalete.trim() || null,
+        chep: chepNum ?? 0,
+        detalhe: fisicoNum !== null ? `físico: ${fisicoNum} ${fisicoTipo}` : null,
+        aviso: divergencia,
+      }]
+    : [];
 
   // So conta linha com produto escolhido: a linha em branco ja nasce com
   // quantidade 1 e inflaria o total antes de o usuario preencher qualquer coisa.
@@ -195,18 +273,14 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
             <span className="mov-col-label">Item</span>
             <span className="mov-col-label">Produto</span>
             <span className="mov-col-label">NF prod.</span>
-            <span className="mov-col-label">NF palete</span>
-            <span className="mov-col-label">Unidade</span>
-            <span className="mov-col-label">Qtd</span>
-            <span className="mov-col-label">Valor (R$/cx)</span>
+            <span className="mov-col-label text-right">Caixas</span>
+            <span className="mov-col-label text-right">Valor (R$/cx)</span>
             <span className="sr-only">Ações</span>
           </div>
 
           {itens.map((item, index) => {
-            const produto = produtos.find((p) => p.id === item.produto_id);
-            const caixasPorPalete = produto?.caixas_por_palete ?? null;
-            const qtdNum = parseInt(item.quantidade) || 0;
-            const qtdEmCaixas = item.unidade === "palete" && caixasPorPalete ? qtdNum * caixasPorPalete : qtdNum;
+            const qtdEmCaixas = calcularQtdCaixas(item);
+            const palDaLinha = paletesDaLinha(item);
 
             return (
               <div key={item.uid} className="rom-linha mov-grid">
@@ -243,60 +317,18 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
                 </div>
 
                 <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">NF palete</span>
-                  <input
-                    type="text"
-                    value={item.nfPalete}
-                    onChange={(e) => atualizarItem(index, "nfPalete", e.target.value)}
-                    className="rom-input"
-                    placeholder="6789"
-                    aria-label={`NF do palete da linha ${index + 1}`}
-                  />
-                </div>
-
-                {/* A coluna existe sempre para as linhas nao desalinharem. Sem
-                    caixas_por_palete o produto so entra em caixas. */}
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">Unidade</span>
-                  {caixasPorPalete ? (
-                    <div className="flex items-center gap-3" role="group" aria-label={`Unidade da linha ${index + 1}`}>
-                      {(["cx", "palete"] as const).map((u) => (
-                        <button
-                          key={u}
-                          type="button"
-                          aria-pressed={item.unidade === u}
-                          onClick={() => atualizarItem(index, "unidade", u)}
-                          className="rom-radio"
-                        >
-                          <span className="rom-radio-marca" aria-hidden="true" />
-                          {u === "cx" ? "cx" : "pal"}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <span
-                      className="rom-radio"
-                      title="Este produto não tem caixas por palete cadastrado."
-                    >
-                      cx
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">
-                    Qtd {item.unidade === "palete" ? "(paletes)" : "(caixas)"}
-                  </span>
+                  <span className="mov-col-label mov-label-linha">Caixas</span>
                   <input
                     type="number"
                     min="1"
+                    step="1"
                     value={item.quantidade}
                     onChange={(e) => atualizarItem(index, "quantidade", e.target.value)}
                     className="rom-input text-right"
-                    aria-label={`Quantidade da linha ${index + 1}`}
+                    aria-label={`Quantidade de caixas da linha ${index + 1}`}
                   />
-                  {caixasPorPalete && item.unidade === "palete" && qtdNum > 0 && (
-                    <span className="text-[10px] font-mono text-brand-primary text-right">= {qtdEmCaixas} cx</span>
+                  {palDaLinha > 0 && (
+                    <span className="text-[10px] font-mono text-brand-muted text-right">≈ {palDaLinha} pal</span>
                   )}
                 </div>
 
@@ -346,6 +378,94 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
           </button>
         </div>
 
+        {/* Nota de palete */}
+        <div className="flex flex-col gap-2.5">
+          <label className="rom-label">
+            Nota de palete{" "}
+            <span className="normal-case tracking-normal font-normal">
+              (só o CHEP da nota precisa de saída; o físico fica anotado)
+            </span>
+          </label>
+
+          <div className="rom-linha grid grid-cols-1 sm:grid-cols-4 gap-x-6 gap-y-4">
+            <div className="rom-campo">
+              <label htmlFor="palete-nf" className="rom-label">NF palete</label>
+              <input
+                id="palete-nf"
+                type="text"
+                value={nfPalete}
+                onChange={(e) => setNfPalete(e.target.value)}
+                className="rom-input"
+              />
+              {sugestaoNf && !nfPalete.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setNfPalete(sugestaoNf)}
+                  className="btn-action w-fit text-[11px] font-mono"
+                >
+                  usar {sugestaoNf}
+                </button>
+              )}
+            </div>
+
+            <div className="rom-campo">
+              <label htmlFor="palete-chep" className="rom-label">CHEP na nota</label>
+              <input
+                id="palete-chep"
+                type="number"
+                min="0"
+                step="1"
+                value={chepNota}
+                onChange={(e) => setChepNota(e.target.value)}
+                className="rom-input text-right"
+              />
+            </div>
+
+            <div className="rom-campo">
+              <label htmlFor="palete-fisico" className="rom-label">Paletes no físico</label>
+              <input
+                id="palete-fisico"
+                type="number"
+                min="0"
+                step="1"
+                value={fisicoValor}
+                onChange={(e) => setFisicoQtd(e.target.value)}
+                className="rom-input text-right"
+              />
+              {fisicoQtd === null && sugestaoFisico > 0 && (
+                <span className="text-[10px] font-mono text-brand-primary text-right">
+                  soma dos produtos
+                </span>
+              )}
+            </div>
+
+            <div className="rom-campo">
+              <span className="rom-label">Tipo no físico</span>
+              <div className="flex items-center gap-4 py-1.5" role="group" aria-label="Tipo de palete no físico">
+                {(["PBR", "CHEP"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={fisicoTipo === t}
+                    onClick={() => setFisicoTipo(t)}
+                    className="rom-radio"
+                  >
+                    <span className="rom-radio-marca" aria-hidden="true" />
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {divergencia && (
+            <p className="mov-aviso" role="status">
+              <Icon icon="tabler:alert-triangle" width={14} className="shrink-0" />
+              Nota diferente do físico: {divergencia}. A saída será dada só nos {chepNum} CHEP da nota.
+            </p>
+          )}
+        </div>
+
         {erro && (
           <p className="mov-aviso" role="alert">
             <Icon icon="tabler:alert-triangle" width={14} className="shrink-0" />
@@ -366,6 +486,7 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
         documento={numeroOF.trim() || null}
         transportadora={transportadora || null}
         itens={itensManifesto}
+        paletes={paletesManifesto}
         total={totalCaixas}
         unidade="caixas"
         valorTotal={totalValor}

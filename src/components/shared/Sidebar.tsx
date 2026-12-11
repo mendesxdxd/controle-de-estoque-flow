@@ -49,6 +49,7 @@ const SECOES: Secao[] = [
           { href: "/estoque/nota", label: "Relatório de OF" },
         ],
       },
+      { href: "/paletes", label: "Paletes", icon: "tabler:stack-2" },
       { href: "/conferencia", label: "Conferência", icon: "tabler:checkup-list" },
       { href: "/relatorios", label: "Relatórios", icon: "tabler:chart-bar" },
     ],

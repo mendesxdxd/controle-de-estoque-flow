@@ -6,6 +6,7 @@ import { Icon } from "@iconify/react";
 import { OrdemFrete, NotaSaldo, Nota } from "@/types";
 import { paletesOuCaixas } from "@/lib/estoque";
 import { editarValorNota } from "./actions";
+import { descreverDivergencia } from "@/lib/paletes";
 import { formatarNumero as fmt, formatarMoeda as fmtMoeda } from "@/lib/utils";
 
 type Props = {
@@ -96,7 +97,7 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
     const map = new Map<string, Grupo>();
     for (const of of ofsIniciais) {
       for (const nota of of.notas ?? []) {
-        // Modelo novo: apenas notas de produto (palete vem junto na nota do produto).
+        // Aqui so notas de produto; as NFs de palete (CHEP) tem bloco proprio.
         if (nota.tipo !== "produto" || !nota.produto_id) continue;
 
         const cxp = nota.produtos?.caixas_por_palete ?? null;
@@ -192,6 +193,57 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
       .filter((g): g is Grupo => g !== null);
   }, [grupos, busca, filtro]);
 
+  // NFs de palete: o saldo e o CHEP escrito na nota que ainda nao teve saida.
+  const notasPalete = useMemo(() => {
+    const arr: {
+      nota: Nota;
+      ofNumero: string;
+      ofCreatedAt: string;
+      inicial: number;
+      saldo: number;
+      divergencia: string | null;
+    }[] = [];
+    for (const of of ofsIniciais) {
+      for (const nota of of.notas ?? []) {
+        if (nota.tipo !== "palete") continue;
+        const inicial = Number(nota.quantidade_inicial);
+        const s = saldoPorNota.get(nota.id);
+        arr.push({
+          nota,
+          ofNumero: of.numero,
+          ofCreatedAt: of.created_at,
+          inicial,
+          saldo: s ? Number(s.saldo) : inicial,
+          divergencia: descreverDivergencia({
+            chepNota: inicial,
+            fisicoQuantidade: nota.fisico_quantidade,
+            fisicoTipo: nota.fisico_tipo,
+          }),
+        });
+      }
+    }
+    return arr.sort((a, b) => (a.ofCreatedAt < b.ofCreatedAt ? 1 : -1));
+  }, [ofsIniciais, saldoPorNota]);
+
+  const notasPaleteFiltradas = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    return notasPalete.filter((p) => {
+      const daAba = filtro === "saldo" ? p.saldo > 0 : filtro === "usadas" ? p.saldo <= 0 : true;
+      if (!daAba) return false;
+      if (!termo) return true;
+      return (
+        "chep palete".includes(termo) ||
+        p.ofNumero.toLowerCase().includes(termo) ||
+        (p.nota.numero ?? "").toLowerCase().includes(termo)
+      );
+    });
+  }, [notasPalete, busca, filtro]);
+
+  // Historico ainda nao conferido fica fora: o CHEP dele e palpite do padrao.
+  const chepEmAberto = notasPalete
+    .filter((p) => !p.nota.conferir)
+    .reduce((acc, p) => acc + Math.max(0, p.saldo), 0);
+
   // Estatisticas do topo, sempre sobre o conjunto inteiro (nao sobre o filtro).
   const totalPaletes = grupos.reduce((acc, g) => acc + g.saldoPalTotal, 0);
   const produtosComSaldo = grupos.filter((g) => g.saldoPalTotal > 0).length;
@@ -229,6 +281,10 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
             <span className="kpi-valor text-white">{ofsAtivas}</span>
             <span className="kpi-rotulo">OFs ativas</span>
           </div>
+          <div className="kpi">
+            <span className="kpi-valor text-sky-400">{fmt(chepEmAberto)}</span>
+            <span className="kpi-rotulo">CHEP a dar saída</span>
+          </div>
         </div>
       </header>
 
@@ -263,6 +319,69 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
           ))}
         </div>
       </div>
+
+      {notasPaleteFiltradas.length > 0 && (
+        <div className="saldo-lista mb-3.5">
+          <div className="saldo-linha">
+            <div className="saldo-cabecalho cursor-default">
+              <span className="saldo-icone">
+                <Icon icon="tabler:stack-2" width={19} className="text-sky-400" />
+              </span>
+              <span className="min-w-0">
+                <span className="saldo-nome">Paletes CHEP</span>
+                <span className="saldo-meta">
+                  {notasPaleteFiltradas.length} NF{notasPaleteFiltradas.length === 1 ? "" : "s"} de palete
+                </span>
+              </span>
+              <span className="text-right">
+                <span className="kpi-rotulo hidden sm:block">CHEP em aberto</span>
+                <span className="saldo-total block text-sky-400">
+                  {fmt(notasPaleteFiltradas.reduce((acc, p) => acc + Math.max(0, p.saldo), 0))}
+                </span>
+              </span>
+              <span />
+            </div>
+            <div className="pl-[72px] pr-[18px] pb-4 pt-0.5 max-sm:pl-[18px]">
+              {notasPaleteFiltradas.map((p) => {
+                const zerada = p.saldo <= 0;
+                const pct = p.inicial > 0 ? Math.max(4, Math.round((p.saldo / p.inicial) * 100)) : 4;
+                return (
+                  <div key={p.nota.id} className="saldo-of">
+                    <span className="font-mono text-[13px] text-white whitespace-nowrap">OF {p.ofNumero}</span>
+                    <span className="saldo-of-nf font-mono text-xs text-brand-label whitespace-nowrap">
+                      NF pal <span className="text-brand-light">{p.nota.numero || "—"}</span>
+                      {p.nota.conferir && <span className="ml-1.5 text-[10px] text-amber-400">a conferir</span>}
+                    </span>
+                    <span className="saldo-of-nf font-mono text-[11px] whitespace-nowrap">
+                      {p.divergencia ? (
+                        <span className="text-amber-400" title="A NF de palete não bate com o que chegou">
+                          ⚠ {p.divergencia}
+                        </span>
+                      ) : (
+                        <span className="text-brand-muted">nota = físico</span>
+                      )}
+                    </span>
+                    <span className="saldo-barra">
+                      <span
+                        className="saldo-barra-fill"
+                        data-zerado={zerada}
+                        style={{ width: `${zerada ? 4 : pct}%` }}
+                      />
+                    </span>
+                    <span
+                      className={`font-mono text-[13px] whitespace-nowrap text-right min-w-[74px] ${
+                        zerada ? "text-brand-muted" : "text-sky-400"
+                      }`}
+                    >
+                      {fmt(p.saldo)} de {fmt(p.inicial)} CHEP
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {gruposFiltrados.length === 0 ? (
         <div className="saldo-lista">

@@ -18,7 +18,7 @@ export default async function ConferenciaPage() {
     supabase
       .from("nota_baixas")
       .select(
-        "*, notas(id, numero, nf_palete, produto_id, produtos(id, nome, unidade, caixas_por_palete), ofs(numero))"
+        "*, notas(id, tipo, numero, nf_palete, produto_id, valor_unitario, quantidade_inicial, fisico_quantidade, fisico_tipo, produtos(id, nome, unidade, caixas_por_palete), ofs(numero))"
       )
       .eq("tenant_id", tenant.id)
       .order("created_at", { ascending: false })

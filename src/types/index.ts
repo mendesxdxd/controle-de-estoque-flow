@@ -36,7 +36,15 @@ export type Movimentacao = {
   produtos?: Produto | null;
 };
 
+/**
+ * "produto": caixas de um produto (gera estoque).
+ * "palete": NF de palete. quantidade_inicial = paletes CHEP escritos na nota,
+ * que e o que precisa de saida; nao mexe no estoque de produto.
+ */
 export type NotaTipo = "produto" | "palete";
+
+/** PBR = madeira (nao precisa de saida). CHEP = azul, alugado (precisa de saida). */
+export type PaleteTipo = "PBR" | "CHEP";
 
 export type OrdemFrete = {
   id: string;
@@ -59,6 +67,14 @@ export type Nota = {
   quantidade_inicial: number;
   /** Valor unitario (R$ por caixa) da carga no momento da entrada. */
   valor_unitario: number;
+  /**
+   * Nota de palete: o que chegou de verdade no caminhao. Fica so anotado --
+   * o saldo que precisa de saida e o CHEP escrito na NF (quantidade_inicial).
+   */
+  fisico_quantidade?: number | null;
+  fisico_tipo?: PaleteTipo | null;
+  /** Nota de palete importada do historico que ainda precisa ser conferida. */
+  conferir?: boolean;
   observacao: string | null;
   user_id: string | null;
   created_at: string;

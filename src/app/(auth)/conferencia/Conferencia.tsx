@@ -3,11 +3,12 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
-import { OrdemFrete, Produto } from "@/types";
+import { Nota, NotaTipo, OrdemFrete, PaleteTipo, Produto } from "@/types";
 import { paletesOuCaixas } from "@/lib/estoque";
+import { descreverDivergencia } from "@/lib/paletes";
 import { estornarCarregamento, estornarSaida, excluirOF } from "@/app/(auth)/ordens-frete/actions";
 import Toast from "@/components/shared/Toast";
-import { formatarNumero as fmt } from "@/lib/utils";
+import { formatarNumero as fmt, formatarMoeda } from "@/lib/utils";
 
 /** Baixa com a nota, o produto e a OF de origem embutidos. */
 export type BaixaDetalhada = {
@@ -19,13 +20,31 @@ export type BaixaDetalhada = {
   created_at: string;
   notas?: {
     id: string;
+    tipo: NotaTipo;
     numero: string | null;
     nf_palete: string | null;
     produto_id: string | null;
+    valor_unitario: number | null;
+    quantidade_inicial: number;
+    fisico_quantidade: number | null;
+    fisico_tipo: PaleteTipo | null;
     produtos?: Produto | null;
     ofs?: { numero: string } | null;
   } | null;
 };
+
+function ehPalete(b: BaixaDetalhada): boolean {
+  return b.notas?.tipo === "palete";
+}
+
+/** Linha de entrada da nota de palete: CHEP da NF + o que chegou no fisico. */
+function divergenciaDaNota(n: Nota): string | null {
+  return descreverDivergencia({
+    chepNota: Number(n.quantidade_inicial),
+    fisicoQuantidade: n.fisico_quantidade,
+    fisicoTipo: n.fisico_tipo,
+  });
+}
 
 type Props = {
   ofs: OrdemFrete[];
@@ -39,7 +58,11 @@ type Carregamento = {
   createdAt: string;
   observacao: string | null;
   itens: BaixaDetalhada[];
+  /** Paletes de produto (convertidos das caixas). */
   totalPal: number;
+  /** Paletes CHEP baixados nas NFs de palete -- contagem separada. */
+  totalChep: number;
+  totalValor: number;
 };
 
 
@@ -83,11 +106,18 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
           observacao: b.observacao,
           itens: [],
           totalPal: 0,
+          totalChep: 0,
+          totalValor: 0,
         };
         mapa.set(chave, grupo);
       }
       grupo.itens.push(b);
-      grupo.totalPal += paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
+      if (ehPalete(b)) {
+        grupo.totalChep += Number(b.quantidade);
+      } else {
+        grupo.totalPal += paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
+        grupo.totalValor += Number(b.quantidade) * Number(b.notas?.valor_unitario ?? 0);
+      }
       if (b.created_at > grupo.createdAt) grupo.createdAt = b.created_at;
     }
     return [...mapa.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -103,7 +133,9 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
           (i) =>
             (i.notas?.produtos?.nome ?? "").toLowerCase().includes(termo) ||
             (i.notas?.ofs?.numero ?? "").toLowerCase().includes(termo) ||
-            (i.notas?.numero ?? "").toLowerCase().includes(termo)
+            (i.notas?.numero ?? "").toLowerCase().includes(termo) ||
+            (i.notas?.nf_palete ?? "").toLowerCase().includes(termo) ||
+            (ehPalete(i) && "chep palete".includes(termo))
         )
     );
   }, [carregamentos, busca]);
@@ -117,7 +149,8 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
         (of.notas ?? []).some(
           (n) =>
             (n.produtos?.nome ?? "").toLowerCase().includes(termo) ||
-            (n.numero ?? "").toLowerCase().includes(termo)
+            (n.numero ?? "").toLowerCase().includes(termo) ||
+            (n.nf_palete ?? "").toLowerCase().includes(termo)
         )
     );
   }, [ofs, busca]);
@@ -126,7 +159,9 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
     if (!c.ofSaida) return;
     if (!confirm(
       `Estornar o carregamento da OF ${c.ofSaida}?\n\n` +
-      `${c.itens.length} saída(s), ${fmt(c.totalPal)} paletes voltam para o saldo das notas.`
+      `${c.itens.length} saída(s), ${fmt(c.totalPal)} paletes` +
+      (c.totalChep > 0 ? ` e ${fmt(c.totalChep)} CHEP` : "") +
+      ` voltam para o saldo das notas.`
     )) return;
 
     setProcessando(c.chave);
@@ -137,8 +172,10 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
   }
 
   async function handleEstornarItem(b: BaixaDetalhada) {
-    const pal = paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
-    if (!confirm(`Estornar esta saída?\n\n${fmt(pal)} paletes voltam para o saldo da nota.`)) return;
+    const msg = ehPalete(b)
+      ? `${fmt(Number(b.quantidade))} paletes CHEP voltam para o saldo da NF de palete ${b.notas?.numero ?? ""}.`
+      : `${fmt(paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))} paletes voltam para o saldo da nota.`;
+    if (!confirm(`Estornar esta saída?\n\n${msg}`)) return;
 
     setProcessando(b.id);
     const r = await estornarSaida(b.id);
@@ -232,6 +269,9 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                     <div className="text-right">
                       <p className="mov-col-label">Total</p>
                       <p className="text-lg font-bold td-num text-red-400">{fmt(c.totalPal)} pal</p>
+                      {c.totalChep > 0 && (
+                        <p className="text-xs font-bold td-num text-sky-400">+ {fmt(c.totalChep)} CHEP</p>
+                      )}
                     </div>
                     {podeEstornar && c.ofSaida && c.itens.length > 1 && (
                       <button
@@ -254,6 +294,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                         <th style={{ width: 120 }}>OF origem</th>
                         <th style={{ width: 90 }}>NF</th>
                         <th style={{ width: 90 }} className="text-right">Paletes</th>
+                        <th style={{ width: 120 }} className="text-right">Valor</th>
                         <th style={{ width: 90 }} />
                       </tr>
                     </thead>
@@ -261,12 +302,34 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                       {c.itens.map((b, i) => (
                         <tr key={b.id}>
                           <td><span className="rom-num">{String(i + 1).padStart(2, "0")}</span></td>
-                          <td className="text-sm text-white">{b.notas?.produtos?.nome ?? "—"}</td>
-                          <td className="td-num text-brand-light text-xs">{b.notas?.ofs?.numero ?? "—"}</td>
-                          <td className="td-num text-brand-light text-xs">{b.notas?.numero ?? "—"}</td>
-                          <td className="td-num text-right text-white text-sm">
-                            {fmt(paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))}
-                          </td>
+                          {ehPalete(b) ? (
+                            <>
+                              <td className="text-sm text-sky-400 font-semibold">Paletes CHEP</td>
+                              <td className="td-num text-brand-light text-xs">{b.notas?.ofs?.numero ?? "—"}</td>
+                              <td className="td-num text-brand-light text-xs">
+                                <span className="text-brand-muted">pal </span>{b.notas?.numero ?? "—"}
+                              </td>
+                              <td className="td-num text-right text-sky-400 text-sm">
+                                {fmt(Number(b.quantidade))} CHEP
+                              </td>
+                              <td className="td-num text-right text-brand-muted text-sm">—</td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="text-sm text-white">{b.notas?.produtos?.nome ?? "—"}</td>
+                              <td className="td-num text-brand-light text-xs">{b.notas?.ofs?.numero ?? "—"}</td>
+                              <td className="td-num text-brand-light text-xs">{b.notas?.numero ?? "—"}</td>
+                              <td className="td-num text-right text-white text-sm">
+                                {fmt(paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))} pal
+                                <span className="block text-[10px] text-brand-muted">
+                                  {fmt(Number(b.quantidade))} cx
+                                </span>
+                              </td>
+                              <td className="td-num text-right text-white text-sm">
+                                {formatarMoeda(Number(b.notas?.valor_unitario ?? 0))}/cx
+                              </td>
+                            </>
+                          )}
                           <td className="text-right">
                             {podeEstornar && (
                               <button
@@ -346,6 +409,25 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                       </thead>
                       <tbody>
                         {notas.map((n, i) => {
+                          if (n.tipo === "palete") {
+                            const div = divergenciaDaNota(n);
+                            return (
+                              <tr key={n.id}>
+                                <td><span className="rom-num">{String(i + 1).padStart(2, "0")}</span></td>
+                                <td className="text-sm text-sky-400 font-semibold">Nota de palete</td>
+                                <td className="td-num text-brand-muted text-xs">—</td>
+                                <td className="td-num text-brand-light text-xs">{n.numero ?? "—"}</td>
+                                <td className="td-num text-right text-sky-400 text-sm">
+                                  {fmt(Number(n.quantidade_inicial))} CHEP
+                                  {n.fisico_quantidade != null && (
+                                    <span className={`block text-[10px] ${div ? "text-amber-400" : "text-brand-muted"}`}>
+                                      {div ? "⚠ " : ""}físico {fmt(Number(n.fisico_quantidade))} {n.fisico_tipo ?? ""}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          }
                           const cxp = n.produtos?.caixas_por_palete ?? null;
                           return (
                             <tr key={n.id}>

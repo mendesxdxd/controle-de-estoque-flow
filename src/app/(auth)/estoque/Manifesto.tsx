@@ -12,8 +12,19 @@ export type ManifestoItem = {
   detalhe?: string | null;
 };
 
+/** Linha de nota de palete: separada dos produtos porque conta CHEP, nao caixas. */
+export type ManifestoPalete = {
+  nf: string | null;
+  /** Paletes CHEP (na entrada: escritos na NF; na saida: os que saem). */
+  chep: number;
+  detalhe?: string | null;
+  /** Divergencia nota x fisico, para destacar. */
+  aviso?: string | null;
+};
+
 type Props = {
   tipo: "entrada" | "saida";
+  paletes?: ManifestoPalete[];
   /** Numero que identifica o documento: OF de entrada ou OF de saida. */
   documento: string | null;
   transportadora?: string | null;
@@ -56,6 +67,7 @@ export default function Manifesto({
   unidade,
   valorTotal,
   aviso,
+  paletes = [],
 }: Props) {
   const data = useSyncExternalStore(semInscricao, dataNoCliente, dataNoServidor);
 
@@ -129,6 +141,33 @@ export default function Manifesto({
           </ul>
         )}
       </div>
+
+      {paletes.length > 0 && (
+        <>
+          <div className="manifesto-rule" />
+          <div className="flex flex-col gap-2">
+            <span className="manifesto-label">Paletes CHEP</span>
+            <ul className="flex flex-col gap-2.5">
+              {paletes.map((p, i) => (
+                <li key={i} className="flex flex-col gap-0.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs font-semibold text-white truncate font-mono">
+                      NF pal {p.nf || "—"}
+                    </span>
+                    <span className="manifesto-value shrink-0 tabular-nums">{fmt(p.chep)} CHEP</span>
+                  </div>
+                  {p.detalhe && (
+                    <span className="text-[10px] font-mono" style={{ color: "#8B83FF" }}>{p.detalhe}</span>
+                  )}
+                  {p.aviso && (
+                    <span className="text-[10px] font-mono text-amber-400">⚠ {p.aviso}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
 
       <div className="manifesto-rule" />
 

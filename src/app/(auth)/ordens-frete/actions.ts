@@ -15,10 +15,19 @@ const schemaNotaInput = z
     produto_id: z.string().uuid().nullable(),
     quantidade_inicial: z.number().nonnegative().max(9999999),
     valor_unitario: z.number().nonnegative().max(9999999).optional(),
+    // So na nota de palete: o que chegou de verdade (a NF pode dizer outra coisa).
+    fisico_quantidade: z.number().int().nonnegative().max(9999).nullable().optional(),
+    fisico_tipo: z.enum(["PBR", "CHEP"]).nullable().optional(),
     observacao: z.string().max(500).nullable(),
   })
   .refine((n) => (n.tipo === "produto" ? !!n.produto_id : n.produto_id === null), {
     message: "Nota de produto exige um produto; nota de palete nao usa produto.",
+  })
+  .refine((n) => n.tipo === "produto" || !!n.numero?.trim(), {
+    message: "Informe o numero da NF de palete.",
+  })
+  .refine((n) => n.tipo === "produto" || Number.isInteger(n.quantidade_inicial), {
+    message: "A quantidade de paletes CHEP deve ser um numero inteiro.",
   });
 
 const schemaEntrada = z.object({
@@ -110,7 +119,9 @@ export async function criarEntradaOF(dados: DadosEntrada) {
       nf_palete: n.nf_palete ?? null,
       produto_id: n.produto_id,
       quantidade_inicial: n.quantidade_inicial,
-      valor_unitario: n.valor_unitario ?? 0,
+      valor_unitario: n.tipo === "produto" ? n.valor_unitario ?? 0 : 0,
+      fisico_quantidade: n.tipo === "palete" ? n.fisico_quantidade ?? null : null,
+      fisico_tipo: n.tipo === "palete" ? n.fisico_tipo ?? null : null,
       observacao: n.observacao,
     })),
   });
