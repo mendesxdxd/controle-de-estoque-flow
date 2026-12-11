@@ -33,6 +33,8 @@ export async function editarNotaPalete(dados: z.infer<typeof schemaEditar>) {
   const parse = schemaEditar.safeParse(dados);
   if (!parse.success) return { erro: "Dados invalidos. Use numeros inteiros." };
   const d = parse.data;
+  // CHEP so existe com NF de palete; sem NF a nota e so o registro do fisico.
+  if (d.chep > 0 && !d.numero) return { erro: "Para ter CHEP na nota, informe o numero da NF de palete." };
 
   const supabase = await createClient();
   const tenant = await getTenant();
@@ -64,7 +66,16 @@ export async function editarNotaPalete(dados: z.infer<typeof schemaEditar>) {
     .eq("tenant_id", tenant.id)
     .eq("tipo", "palete");
 
-  if (error) return { erro: "Erro ao salvar a nota de palete." };
+  if (error) {
+    // Travas do banco (quando aplicadas): nota abaixo do que ja saiu, NF repetida na OF.
+    if (error.message.includes("QTD_ABAIXO_BAIXADO")) {
+      return { erro: "Ja saiu mais CHEP do que esse valor. Estorne saidas na Conferencia antes." };
+    }
+    if (error.message.includes("notas_palete_of_nf_uidx")) {
+      return { erro: "Esta OF ja tem outra nota de palete com essa NF." };
+    }
+    return { erro: "Erro ao salvar a nota de palete." };
+  }
 
   await logAuditoria({
     acao: "editar_nota_palete",

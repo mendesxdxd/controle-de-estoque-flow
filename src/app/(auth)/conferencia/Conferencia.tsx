@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
 import { Nota, NotaTipo, OrdemFrete, PaleteTipo, Produto } from "@/types";
 import { paletesOuCaixas } from "@/lib/estoque";
-import { descreverDivergencia } from "@/lib/paletes";
+import { descreverDivergencia, OF_DESCONHECIDA } from "@/lib/paletes";
 import { estornarCarregamento, estornarSaida, excluirOF } from "@/app/(auth)/ordens-frete/actions";
 import Toast from "@/components/shared/Toast";
 import { formatarNumero as fmt, formatarMoeda } from "@/lib/utils";
@@ -273,7 +273,9 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                         <p className="text-xs font-bold td-num text-sky-400">+ {fmt(c.totalChep)} CHEP</p>
                       )}
                     </div>
-                    {podeEstornar && c.ofSaida && c.itens.length > 1 && (
+                    {/* "SEM OF (historico)" junta baixas avulsas da conferencia do
+                        historico: nao e um carregamento, entao nao estorna em grupo. */}
+                    {podeEstornar && c.ofSaida && c.ofSaida !== OF_DESCONHECIDA && c.itens.length > 1 && (
                       <button
                         onClick={() => handleEstornarCarregamento(c)}
                         disabled={processando === c.chave}

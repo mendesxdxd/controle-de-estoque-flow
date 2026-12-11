@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { PaleteTipo, Produto } from "@/types";
 import { criarEntradaOF } from "@/app/(auth)/ordens-frete/actions";
 import { descreverDivergencia, sugerirNfPalete } from "@/lib/paletes";
+import { inteiroNaoNegativo, montarEntrada, temNotaPalete, type PaleteEntrada } from "@/lib/entrada";
 import Manifesto, { ManifestoItem, ManifestoPalete } from "./Manifesto";
 
 type ItemForm = {
@@ -32,22 +33,15 @@ function novoItem(): ItemForm {
   return { uid: seqItem++, produto_id: "", numero: "", quantidade: "", valor: "" };
 }
 
-/** Linha que o usuario nem comecou a preencher. */
-function itemVazio(item: ItemForm): boolean {
-  return !item.produto_id && !item.numero.trim() && !item.quantidade.trim() && !item.valor.trim();
-}
-
-function inteiroNaoNegativo(valor: string): number | null {
-  if (!/^\d+$/.test(valor.trim())) return null;
-  return Number(valor.trim());
-}
-
-export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Props) {
+export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar, onSucesso }: Props) {
   const [numeroOF, setNumeroOF] = useState("");
   const [transportadora, setTransportadora] = useState<"MA TRANSP" | "OUTRAS" | "">("");
   const [itens, setItens] = useState<ItemForm[]>(() => [novoItem()]);
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
+  // Trava sincrona contra duplo clique: o estado `salvando` so desabilita o
+  // botao depois do proximo render, e dois cliques rapidos passariam antes.
+  const enviandoRef = useRef(false);
 
   // Nota de palete: o CHEP escrito na NF e o que precisa de saida depois; o
   // fisico (o que o caminhao trouxe de verdade) fica so anotado.
@@ -56,6 +50,8 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
   // null = acompanhar a soma dos paletes dos produtos ate o usuario digitar.
   const [fisicoQtd, setFisicoQtd] = useState<string | null>(null);
   const [fisicoTipo, setFisicoTipo] = useState<PaleteTipo>("PBR");
+  // Chegou palete sem NF de palete: registra so o fisico, com 0 CHEP.
+  const [semNotaPalete, setSemNotaPalete] = useState(false);
 
   function atualizarItem(index: number, campo: keyof ItemForm, valor: string) {
     setItens((prev) => prev.map((item, i) => (i === index ? { ...item, [campo]: valor } : item)));
@@ -74,104 +70,37 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
 
   const sugestaoFisico = itens.reduce((soma, item) => soma + paletesDaLinha(item), 0);
   const fisicoValor = fisicoQtd ?? (sugestaoFisico > 0 ? String(sugestaoFisico) : "");
-  const temPalete = !!(nfPalete.trim() || chepNota.trim());
+  const dadosPalete: PaleteEntrada = {
+    nf: nfPalete,
+    chep: chepNota,
+    fisico: fisicoValor,
+    fisicoEditado: fisicoQtd !== null,
+    tipo: fisicoTipo,
+    semNota: semNotaPalete,
+  };
+  const temPalete = temNotaPalete(dadosPalete);
   const sugestaoNf = sugerirNfPalete(itens.find((i) => i.numero.trim())?.numero);
 
-  const chepNum = inteiroNaoNegativo(chepNota);
+  const chepNum = semNotaPalete ? 0 : inteiroNaoNegativo(chepNota);
   const fisicoNum = inteiroNaoNegativo(fisicoValor);
   const divergencia =
-    temPalete && chepNum !== null
+    temPalete && !semNotaPalete && chepNum !== null
       ? descreverDivergencia({ chepNota: chepNum, fisicoQuantidade: fisicoNum, fisicoTipo })
       : null;
 
   async function handleSubmit(e: React.SyntheticEvent) {
     e.preventDefault();
+    if (enviandoRef.current) return;
     setErro("");
 
-    if (!numeroOF.trim()) {
-      setErro("Numero da OF e obrigatorio.");
+    const resultado = montarEntrada(numeroOF, itens, dadosPalete, notaObrigatoria);
+    if ("erro" in resultado) {
+      setErro(resultado.erro);
       return;
     }
+    const { notas } = resultado;
 
-    // Com nota de palete a entrada pode ser so de paletes (vieram vazios): a
-    // linha de produto que ninguem tocou nao conta.
-    const itensValidos = temPalete ? itens.filter((i) => !itemVazio(i)) : itens;
-
-    if (itensValidos.length === 0 && !temPalete) {
-      setErro("Adicione um produto ou uma nota de palete.");
-      return;
-    }
-
-    for (const item of itensValidos) {
-      if (!item.produto_id) {
-        setErro("Selecione o produto em todas as linhas.");
-        return;
-      }
-      if (!parseInt(item.quantidade) || parseInt(item.quantidade) <= 0) {
-        setErro("A quantidade de caixas de cada produto deve ser maior que zero.");
-        return;
-      }
-      if (!(parseFloat(item.valor) > 0)) {
-        setErro("Informe o valor unitário (R$/caixa) de cada produto.");
-        return;
-      }
-    }
-
-    if (temPalete) {
-      if (!nfPalete.trim()) {
-        setErro("Informe o número da NF de palete.");
-        return;
-      }
-      if (chepNum === null) {
-        setErro("Informe quantos paletes CHEP estão escritos na NF de palete (pode ser 0).");
-        return;
-      }
-      if (fisicoValor.trim() && fisicoNum === null) {
-        setErro("A quantidade de paletes que chegou no físico deve ser um número inteiro.");
-        return;
-      }
-    }
-
-    type NotaPayload = {
-      tipo: "produto" | "palete";
-      numero: string | null;
-      nf_palete: string | null;
-      produto_id: string | null;
-      quantidade_inicial: number;
-      valor_unitario: number;
-      fisico_quantidade?: number | null;
-      fisico_tipo?: PaleteTipo | null;
-      observacao: string | null;
-    };
-
-    const nfPaleteLimpa = nfPalete.trim() || null;
-
-    const notas: NotaPayload[] = itensValidos.map((item) => ({
-      tipo: "produto",
-      numero: item.numero.trim() || null,
-      // Continua anotada no produto para as telas e buscas que ja mostram
-      // "NF pal" ao lado de cada produto.
-      nf_palete: nfPaleteLimpa,
-      produto_id: item.produto_id,
-      quantidade_inicial: calcularQtdCaixas(item),
-      valor_unitario: parseFloat(item.valor) || 0,
-      observacao: null,
-    }));
-
-    if (temPalete && chepNum !== null) {
-      notas.push({
-        tipo: "palete",
-        numero: nfPaleteLimpa,
-        nf_palete: null,
-        produto_id: null,
-        quantidade_inicial: chepNum,
-        valor_unitario: 0,
-        fisico_quantidade: fisicoNum,
-        fisico_tipo: fisicoNum !== null ? fisicoTipo : null,
-        observacao: null,
-      });
-    }
-
+    enviandoRef.current = true;
     setSalvando(true);
     try {
       const resultado = await criarEntradaOF({
@@ -189,6 +118,7 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
       onFechar();
       onSucesso?.();
     } finally {
+      enviandoRef.current = false;
       setSalvando(false);
     }
   }
@@ -211,9 +141,11 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
 
   const paletesManifesto: ManifestoPalete[] = temPalete
     ? [{
-        nf: nfPalete.trim() || null,
+        nf: semNotaPalete ? null : nfPalete.trim() || null,
         chep: chepNum ?? 0,
-        detalhe: fisicoNum !== null ? `físico: ${fisicoNum} ${fisicoTipo}` : null,
+        detalhe:
+          (semNotaPalete ? "sem nota de palete · " : "") +
+          (fisicoNum !== null ? `físico: ${fisicoNum} ${fisicoTipo}` : ""),
         aviso: divergencia,
       }]
     : [];
@@ -272,7 +204,7 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
           <div className="mov-grid mov-grid-head rom-cabecalho">
             <span className="mov-col-label">Item</span>
             <span className="mov-col-label">Produto</span>
-            <span className="mov-col-label">NF prod.</span>
+            <span className="mov-col-label">NF prod.{notaObrigatoria ? " *" : ""}</span>
             <span className="mov-col-label text-right">Caixas</span>
             <span className="mov-col-label text-right">Valor (R$/cx)</span>
             <span className="sr-only">Ações</span>
@@ -393,11 +325,12 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
               <input
                 id="palete-nf"
                 type="text"
-                value={nfPalete}
+                value={semNotaPalete ? "" : nfPalete}
+                disabled={semNotaPalete}
                 onChange={(e) => setNfPalete(e.target.value)}
-                className="rom-input"
+                className="rom-input disabled:opacity-40"
               />
-              {sugestaoNf && !nfPalete.trim() && (
+              {sugestaoNf && !nfPalete.trim() && !semNotaPalete && (
                 <button
                   type="button"
                   onClick={() => setNfPalete(sugestaoNf)}
@@ -415,9 +348,10 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
                 type="number"
                 min="0"
                 step="1"
-                value={chepNota}
+                value={semNotaPalete ? "0" : chepNota}
+                disabled={semNotaPalete}
                 onChange={(e) => setChepNota(e.target.value)}
-                className="rom-input text-right"
+                className="rom-input text-right disabled:opacity-40"
               />
             </div>
 
@@ -436,6 +370,17 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
                 <span className="text-[10px] font-mono text-brand-primary text-right">
                   soma dos produtos
                 </span>
+              )}
+              {/* Depois de editar, o campo para de acompanhar a soma; este botao
+                  volta a acompanhar (inclusive se o operador apagou o valor). */}
+              {fisicoQtd !== null && sugestaoFisico > 0 && fisicoQtd !== String(sugestaoFisico) && (
+                <button
+                  type="button"
+                  onClick={() => setFisicoQtd(null)}
+                  className="btn-action w-fit self-end text-[11px] font-mono"
+                >
+                  usar soma ({sugestaoFisico})
+                </button>
               )}
             </div>
 
@@ -457,6 +402,15 @@ export default function FormularioEntrada({ produtos, onFechar, onSucesso }: Pro
               </div>
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-brand-light w-fit">
+            <input
+              type="checkbox"
+              checked={semNotaPalete}
+              onChange={(e) => setSemNotaPalete(e.target.checked)}
+            />
+            Chegou sem nota de palete (registra só o físico, 0 CHEP)
+          </label>
 
           {divergencia && (
             <p className="mov-aviso" role="status">

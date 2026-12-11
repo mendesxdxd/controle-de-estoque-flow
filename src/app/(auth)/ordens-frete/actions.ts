@@ -6,6 +6,7 @@ import { exigirRole } from "@/lib/permissoes";
 import { revalidatePath } from "next/cache";
 import { logAuditoria } from "@/lib/auditoria";
 import { z } from "zod";
+import { OF_DESCONHECIDA } from "@/lib/paletes";
 
 const schemaNotaInput = z
   .object({
@@ -23,9 +24,15 @@ const schemaNotaInput = z
   .refine((n) => (n.tipo === "produto" ? !!n.produto_id : n.produto_id === null), {
     message: "Nota de produto exige um produto; nota de palete nao usa produto.",
   })
-  .refine((n) => n.tipo === "produto" || !!n.numero?.trim(), {
-    message: "Informe o numero da NF de palete.",
-  })
+  // Nota de palete sem numero so existe como registro do fisico (chegou so
+  // PBR, sem nota): 0 CHEP e o fisico preenchido. CHEP > 0 exige a NF.
+  .refine(
+    (n) =>
+      n.tipo === "produto" ||
+      !!n.numero?.trim() ||
+      (n.quantidade_inicial === 0 && (n.fisico_quantidade ?? 0) > 0),
+    { message: "Informe o numero da NF de palete (ou registre so o fisico, com 0 CHEP)." }
+  )
   .refine((n) => n.tipo === "produto" || Number.isInteger(n.quantidade_inicial), {
     message: "A quantidade de paletes CHEP deve ser um numero inteiro.",
   });
@@ -77,6 +84,8 @@ function mapErroRpc(msg: string): string {
   if (msg.includes("NOTA_NAO_ENCONTRADA")) return "Nota nao encontrada.";
   if (msg.includes("QUANTIDADE_INVALIDA")) return "Quantidade invalida.";
   if (msg.includes("ITENS_OBRIGATORIOS")) return "Adicione ao menos uma nota.";
+  if (msg.includes("notas_palete_of_nf_uidx")) return "Esta OF ja tem essa NF de palete. Para corrigir, use Editar no painel Paletes.";
+  if (msg.includes("ENTRADA_DUPLICADA")) return "Esta entrada ja foi registrada.";
   const saldo = msg.match(/SALDO_INSUFICIENTE:([\d.]+)/);
   if (saldo) return `Saldo insuficiente. Disponivel: ${Number(saldo[1])}.`;
   return "Erro ao processar a operacao.";
@@ -91,6 +100,40 @@ export async function criarEntradaOF(dados: DadosEntrada) {
   const supabase = await createClient();
   const tenant = await getTenant();
   if (!tenant) return { erro: "Tenant nao encontrado." };
+
+  // "NF obrigatoria" (configuracao do usuario): cada produto precisa da NF do
+  // produto. A NF de palete nao entra aqui: palete pode chegar sem nota.
+  if (tenant.nota_obrigatoria && parse.data.notas.some((n) => n.tipo === "produto" && !n.numero?.trim())) {
+    return { erro: "NF obrigatoria: informe a NF do produto em todas as linhas." };
+  }
+
+  // A mesma NF de palete nao pode entrar duas vezes na mesma OF (reenvio, ou
+  // lancar de novo a nota numa OF que ja tem). Para corrigir uma nota existente
+  // o caminho e Editar no painel Paletes.
+  const paletesNovas = parse.data.notas.filter((n) => n.tipo === "palete");
+  if (paletesNovas.length > 0) {
+    const nfsNovas = paletesNovas.map((n) => n.numero?.trim() || null);
+    if (new Set(nfsNovas).size !== nfsNovas.length) {
+      return { erro: "A mesma NF de palete esta repetida nesta entrada." };
+    }
+    const { data: ofExistente } = await supabase
+      .from("ofs")
+      .select("id, notas(numero, tipo)")
+      .eq("tenant_id", tenant.id)
+      .eq("numero", parse.data.numero)
+      .maybeSingle();
+    const jaTem = ((ofExistente?.notas as { numero: string | null; tipo: string }[] | null) ?? [])
+      .filter((n) => n.tipo === "palete")
+      .map((n) => n.numero?.trim() || null);
+    const repetida = nfsNovas.find((nf) => jaTem.includes(nf));
+    if (repetida !== undefined) {
+      return {
+        erro: repetida
+          ? `A OF ${parse.data.numero} ja tem a NF de palete ${repetida}. Para corrigir, use Editar no painel Paletes.`
+          : `A OF ${parse.data.numero} ja tem um registro de palete sem nota. Para corrigir, use Editar no painel Paletes.`,
+      };
+    }
+  }
 
   // Valida que os produtos referenciados pertencem ao tenant.
   const produtoIds = [...new Set(
@@ -284,6 +327,11 @@ export async function estornarCarregamento(ofSaida: string) {
 
   const parse = campoOfSaida.safeParse(ofSaida);
   if (!parse.success) return { erro: "OF de saida invalida." };
+  // As baixas "ja saiu, nao sei a OF" do historico compartilham esta chave e
+  // nao sao um carregamento: estornar todas de uma vez desfaria a conferencia.
+  if (parse.data === OF_DESCONHECIDA) {
+    return { erro: "Estas baixas nao sao um carregamento. Estorne uma por uma." };
+  }
 
   const supabase = await createClient();
   const tenant = await getTenant();

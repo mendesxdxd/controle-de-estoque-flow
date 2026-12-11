@@ -8,6 +8,12 @@
  */
 import type { PaleteTipo } from "@/types";
 
+/**
+ * OF de saida usada nas baixas de CHEP do historico quando se sabe que saiu mas
+ * nao por qual carregamento. Nao e um carregamento: nao se estorna em grupo.
+ */
+export const OF_DESCONHECIDA = "SEM OF (histórico)";
+
 export type PaleteFisico = {
   /** Paletes CHEP escritos na NF (o saldo que precisa de saida). */
   chepNota: number;

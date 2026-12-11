@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
-import { LinhaPalete, NotaPaleteBruta, resumirNotasPalete } from "@/lib/paletes";
+import { LinhaPalete, NotaPaleteBruta, OF_DESCONHECIDA, resumirNotasPalete } from "@/lib/paletes";
 import { formatarNumero as fmt } from "@/lib/utils";
 import { PaleteTipo } from "@/types";
 import { registrarSaidaNota } from "@/app/(auth)/ordens-frete/actions";
@@ -12,9 +12,6 @@ import { editarNotaPalete, marcarNotaPaleteConferida } from "./actions";
 import Toast from "@/components/shared/Toast";
 
 type Filtro = "abertas" | "conferir" | "zeradas" | "divergentes" | "todas";
-
-/** OF de saida usada quando o CHEP ja saiu mas nao se sabe por qual carregamento. */
-const OF_DESCONHECIDA = "SEM OF (histórico)";
 
 type Props = {
   notas: NotaPaleteBruta[];
