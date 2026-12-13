@@ -2,9 +2,10 @@
 
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
-import { PaleteTipo, Produto } from "@/types";
+import { OrdemFrete, PaleteTipo, Produto } from "@/types";
 import { criarEntradaOF } from "@/app/(auth)/ordens-frete/actions";
 import { descreverDivergencia, sugerirNfPalete } from "@/lib/paletes";
+import { duplicataNaEntrada, type NotaLancada } from "@/lib/duplicatas";
 import { inteiroNaoNegativo, montarEntrada, temNotaPalete, type PaleteEntrada } from "@/lib/entrada";
 import Manifesto, { ManifestoItem, ManifestoPalete } from "./Manifesto";
 
@@ -23,6 +24,8 @@ type ItemForm = {
 
 type Props = {
   produtos: Produto[];
+  /** OFs ja lancadas: para avisar NF/OF repetida enquanto o usuario digita. */
+  ofs: OrdemFrete[];
   notaObrigatoria: boolean;
   onFechar: () => void;
   onSucesso?: () => void;
@@ -33,7 +36,7 @@ function novoItem(): ItemForm {
   return { uid: seqItem++, produto_id: "", numero: "", quantidade: "", valor: "" };
 }
 
-export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar, onSucesso }: Props) {
+export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFechar, onSucesso }: Props) {
   const [numeroOF, setNumeroOF] = useState("");
   const [transportadora, setTransportadora] = useState<"MA TRANSP" | "OUTRAS" | "">("");
   const [itens, setItens] = useState<ItemForm[]>(() => [novoItem()]);
@@ -88,6 +91,27 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
       ? descreverDivergencia({ chepNota: chepNum, fisicoQuantidade: fisicoNum, fisicoTipo })
       : null;
 
+  const lancadas = useMemo<NotaLancada[]>(
+    () =>
+      ofs.flatMap((of) =>
+        (of.notas ?? []).map((n) => ({ numero: n.numero, tipo: n.tipo, ofNumero: of.numero, createdAt: n.created_at }))
+      ),
+    [ofs]
+  );
+  // Compara o que ja foi digitado, mesmo com o resto do formulario incompleto.
+  const repetida = duplicataNaEntrada(
+    numeroOF,
+    [
+      ...itens
+        .filter((i) => i.produto_id || i.numero.trim())
+        .map((i) => ({ tipo: "produto" as const, numero: i.numero })),
+      ...(temPalete && (semNotaPalete || nfPalete.trim())
+        ? [{ tipo: "palete" as const, numero: semNotaPalete ? null : nfPalete }]
+        : []),
+    ],
+    lancadas
+  );
+
   async function handleSubmit(e: React.SyntheticEvent) {
     e.preventDefault();
     if (enviandoRef.current) return;
@@ -99,6 +123,8 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
       return;
     }
     const { notas } = resultado;
+    // O aviso ja esta na tela; o servidor confere de novo de qualquer forma.
+    if (repetida) return;
 
     enviandoRef.current = true;
     setSalvando(true);
@@ -420,7 +446,14 @@ export default function FormularioEntrada({ produtos, notaObrigatoria, onFechar,
           )}
         </div>
 
-        {erro && (
+        {repetida && (
+          <p className="mov-aviso" role="alert">
+            <Icon icon="tabler:copy-off" width={14} className="shrink-0" />
+            {repetida}
+          </p>
+        )}
+
+        {erro && erro !== repetida && (
           <p className="mov-aviso" role="alert">
             <Icon icon="tabler:alert-triangle" width={14} className="shrink-0" />
             {erro}

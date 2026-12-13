@@ -67,6 +67,7 @@ export default function PainelMovimentacao({
           <FormularioEntrada
             key={`entrada-${resetKey}`}
             produtos={produtos}
+            ofs={ofs}
             notaObrigatoria={notaObrigatoria}
             onFechar={limpar}
             onSucesso={() => onSucesso("Entrada registrada.")}

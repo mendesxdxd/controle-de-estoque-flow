@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { OrdemFrete, NotaSaldo } from "@/types";
 import { caixasDe, paletesOuCaixas } from "@/lib/estoque";
@@ -78,6 +78,8 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   const [observacao, setObservacao] = useState("");
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
+  // Trava sincrona contra duplo clique (ver FormularioEntrada).
+  const enviandoRef = useRef(false);
 
   const saldoPorNota = useMemo(() => {
     const m = new Map<string, number>();
@@ -258,6 +260,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
 
   async function handleSubmit(e: React.SyntheticEvent) {
     e.preventDefault();
+    if (enviandoRef.current) return;
     setErro("");
 
     if (!ofSaida.trim()) {
@@ -327,6 +330,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
       })),
     ];
 
+    enviandoRef.current = true;
     setSalvando(true);
     try {
       const resultado = await registrarSaidaMultiNota({
@@ -341,6 +345,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
       onFechar();
       onSucesso?.();
     } finally {
+      enviandoRef.current = false;
       setSalvando(false);
     }
   }

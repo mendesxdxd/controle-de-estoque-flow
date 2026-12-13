@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { logAuditoria } from "@/lib/auditoria";
 import { z } from "zod";
 import { OF_DESCONHECIDA } from "@/lib/paletes";
+import { duplicataNaEntrada, mensagemOfSaidaRepetida, variantesNf, type NotaLancada } from "@/lib/duplicatas";
 
 const schemaNotaInput = z
   .object({
@@ -107,33 +108,26 @@ export async function criarEntradaOF(dados: DadosEntrada) {
     return { erro: "NF obrigatoria: informe a NF do produto em todas as linhas." };
   }
 
-  // A mesma NF de palete nao pode entrar duas vezes na mesma OF (reenvio, ou
-  // lancar de novo a nota numa OF que ja tem). Para corrigir uma nota existente
-  // o caminho e Editar no painel Paletes.
-  const paletesNovas = parse.data.notas.filter((n) => n.tipo === "palete");
-  if (paletesNovas.length > 0) {
-    const nfsNovas = paletesNovas.map((n) => n.numero?.trim() || null);
-    if (new Set(nfsNovas).size !== nfsNovas.length) {
-      return { erro: "A mesma NF de palete esta repetida nesta entrada." };
-    }
-    const { data: ofExistente } = await supabase
-      .from("ofs")
-      .select("id, notas(numero, tipo)")
-      .eq("tenant_id", tenant.id)
-      .eq("numero", parse.data.numero)
-      .maybeSingle();
-    const jaTem = ((ofExistente?.notas as { numero: string | null; tipo: string }[] | null) ?? [])
-      .filter((n) => n.tipo === "palete")
-      .map((n) => n.numero?.trim() || null);
-    const repetida = nfsNovas.find((nf) => jaTem.includes(nf));
-    if (repetida !== undefined) {
-      return {
-        erro: repetida
-          ? `A OF ${parse.data.numero} ja tem a NF de palete ${repetida}. Para corrigir, use Editar no painel Paletes.`
-          : `A OF ${parse.data.numero} ja tem um registro de palete sem nota. Para corrigir, use Editar no painel Paletes.`,
-      };
-    }
-  }
+  // NF ou OF que ja foi lancada nao entra de novo (a tela avisa antes, mas quem
+  // decide e aqui). Para corrigir uma nota existente: Conferencia ou Paletes.
+  const variantes = parse.data.notas.flatMap((n) => variantesNf(n.numero));
+  const campos = "numero, tipo, created_at, ofs!inner(numero)";
+  const [daOf, comMesmaNf] = await Promise.all([
+    supabase.from("notas").select(campos).eq("tenant_id", tenant.id).eq("ofs.numero", parse.data.numero),
+    variantes.length > 0
+      ? supabase.from("notas").select(campos).eq("tenant_id", tenant.id).in("numero", [...new Set(variantes)])
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  // Sem conseguir conferir, nao grava: gravar no escuro e o que duplicaria.
+  if (daOf.error || comMesmaNf.error) return { erro: "Nao foi possivel conferir duplicatas. Tente de novo." };
+  const lancadas = [...(daOf.data ?? []), ...(comMesmaNf.data ?? [])].map((n): NotaLancada => ({
+    numero: n.numero,
+    tipo: n.tipo as NotaLancada["tipo"],
+    ofNumero: (n.ofs as unknown as { numero: string }).numero,
+    createdAt: n.created_at,
+  }));
+  const repetida = duplicataNaEntrada(parse.data.numero, parse.data.notas, lancadas);
+  if (repetida) return { erro: repetida };
 
   // Valida que os produtos referenciados pertencem ao tenant.
   const produtoIds = [...new Set(
@@ -258,6 +252,31 @@ export async function registrarSaidaMultiNota(dados: DadosSaidaMulti) {
   if (!parse.success) return { erro: parse.error.issues[0].message };
 
   const supabase = await createClient();
+  const tenant = await getTenant();
+  if (!tenant) return { erro: "Tenant nao encontrado." };
+
+  // OF de saida que ja teve produto nao recebe produto de novo. Dar baixa so de
+  // paletes numa OF que ja saiu continua valendo (esqueceu o CHEP na hora).
+  const [doItem, daOfSaida] = await Promise.all([
+    supabase
+      .from("notas")
+      .select("id")
+      .eq("tenant_id", tenant.id)
+      .eq("tipo", "produto")
+      .in("id", parse.data.itens.map((i) => i.nota_id))
+      .limit(1),
+    supabase
+      .from("nota_baixas")
+      .select("created_at, notas!inner(tipo)")
+      .eq("tenant_id", tenant.id)
+      .eq("of_saida", parse.data.of_saida)
+      .eq("notas.tipo", "produto")
+      .limit(1),
+  ]);
+  if (doItem.error || daOfSaida.error) return { erro: "Nao foi possivel conferir duplicatas. Tente de novo." };
+  if (doItem.data.length > 0 && daOfSaida.data.length > 0) {
+    return { erro: mensagemOfSaidaRepetida(parse.data.of_saida, daOfSaida.data[0].created_at) };
+  }
 
   const { error } = await supabase.rpc("of_registrar_saida_multi", {
     p_itens: parse.data.itens.map((i) => ({
