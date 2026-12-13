@@ -64,7 +64,10 @@ export async function excluirTenant(id: string, senhaAdmin: string) {
   const admin = createAdminClient();
   const { data: perfis } = await admin.from("perfis").select("user_id").eq("tenant_id", id);
 
-  const tabelas = ["movimentacoes", "produtos", "categorias", "perfis"] as const;
+  // As OFs vem primeiro: apaga-las leva junto notas, baixas e as movimentacoes
+  // ligadas a elas (cascade). As notas seguram os produtos (RESTRICT), entao
+  // deixa-las para depois fazia a exclusao parar no meio, ja sem movimentacoes.
+  const tabelas = ["ofs", "movimentacoes", "produtos", "categorias", "perfis"] as const;
   for (const tabela of tabelas) {
     const { error } = await admin.from(tabela).delete().eq("tenant_id", id);
     if (error) return { erro: `Erro ao excluir ${tabela} da empresa.` };
