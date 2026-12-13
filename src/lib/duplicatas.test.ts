@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicataNaEntrada, normalizarNf, variantesNf, type NotaLancada, type NotaNova } from "./duplicatas";
+import { acharDuplicata, duplicataNaEntrada, normalizarNf, variantesNf, type NotaLancada, type NotaNova } from "./duplicatas";
 
 const lancadas: NotaLancada[] = [
   { numero: "391819", tipo: "produto", ofNumero: "6100277094", createdAt: "2026-12-08T14:00:00Z" },
@@ -57,5 +57,15 @@ describe("duplicataNaEntrada", () => {
   });
   it("mostra a data no horario do Brasil", () => {
     expect(duplicataNaEntrada("6100300000", [prod("500001")], lancadas)).toMatch(/08\/10\/2026/);
+  });
+});
+
+describe("acharDuplicata", () => {
+  it("diz em qual campo esta o problema", () => {
+    expect(acharDuplicata("6100277094", [prod("400001")], lancadas)).toMatchObject({ campo: "of" });
+    expect(acharDuplicata("6100300000", [prod("000.391.819")], lancadas)).toMatchObject({ campo: "produto", nf: "391819" });
+    expect(acharDuplicata("6100300000", [prod("400001"), pal("391820")], lancadas)).toMatchObject({ campo: "palete", nf: "391820" });
+    expect(acharDuplicata("6100300000", [prod("400001"), pal("0")], lancadas)).toMatchObject({ campo: "palete" });
+    expect(acharDuplicata("6100300000", [prod("400001")], lancadas)).toBeNull();
   });
 });

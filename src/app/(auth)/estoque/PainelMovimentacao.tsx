@@ -19,8 +19,8 @@ type Props = {
 };
 
 const OPCOES: { tipo: Modo; label: string; icone: string }[] = [
-  { tipo: "entrada", label: "Entrada", icone: "tabler:arrow-down-circle" },
-  { tipo: "saida", label: "Saída", icone: "tabler:arrow-up-circle" },
+  { tipo: "entrada", label: "Entrada", icone: "tabler:arrow-down" },
+  { tipo: "saida", label: "Saída", icone: "tabler:arrow-up" },
 ];
 
 export default function PainelMovimentacao({
@@ -38,50 +38,41 @@ export default function PainelMovimentacao({
   const limpar = () => setResetKey((k) => k + 1);
 
   return (
-    <section className="mov-panel romaneio" data-modo={modo}>
-      <div className="mov-panel-header">
-        <div className="flex items-center gap-3">
-          <h2 className="mov-panel-title">Registrar movimentação</h2>
+    <section className="es-painel" data-modo={modo}>
+      <div className="es-topo">
+        <div>
+          <h2>Registrar movimentação</h2>
+          <p>Preencha a carga e confira no manifesto.</p>
         </div>
 
-        <div className="seg" role="group" aria-label="Tipo de movimentação">
+        <div className="es-modos" role="group" aria-label="Tipo de movimentação">
           {OPCOES.map(({ tipo, label, icone }) => (
-            <button
-              key={tipo}
-              type="button"
-              data-tipo={tipo}
-              aria-pressed={modo === tipo}
-              onClick={() => onModoChange(tipo)}
-              className="seg-btn"
-            >
-              <span className="seg-dot" aria-hidden="true" />
-              <Icon icon={icone} width={14} aria-hidden="true" />
+            <button key={tipo} type="button" aria-pressed={modo === tipo} onClick={() => onModoChange(tipo)}>
+              <Icon icon={icone} width={17} aria-hidden="true" />
               {label}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="p-4 lg:p-6">
-        {modo === "entrada" ? (
-          <FormularioEntrada
-            key={`entrada-${resetKey}`}
-            produtos={produtos}
-            ofs={ofs}
-            notaObrigatoria={notaObrigatoria}
-            onFechar={limpar}
-            onSucesso={() => onSucesso("Entrada registrada.")}
-          />
-        ) : (
-          <FormularioSaida
-            key={`saida-${resetKey}`}
-            ofs={ofs}
-            saldos={saldos}
-            onFechar={limpar}
-            onSucesso={() => onSucesso("Saída registrada.")}
-          />
-        )}
-      </div>
+      {modo === "entrada" ? (
+        <FormularioEntrada
+          key={`entrada-${resetKey}`}
+          produtos={produtos}
+          ofs={ofs}
+          notaObrigatoria={notaObrigatoria}
+          onFechar={limpar}
+          onSucesso={() => onSucesso("Entrada registrada.")}
+        />
+      ) : (
+        <FormularioSaida
+          key={`saida-${resetKey}`}
+          ofs={ofs}
+          saldos={saldos}
+          onFechar={limpar}
+          onSucesso={() => onSucesso("Saída registrada.")}
+        />
+      )}
     </section>
   );
 }

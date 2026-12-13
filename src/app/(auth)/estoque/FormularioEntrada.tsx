@@ -5,7 +5,9 @@ import { Icon } from "@iconify/react";
 import { OrdemFrete, PaleteTipo, Produto } from "@/types";
 import { criarEntradaOF } from "@/app/(auth)/ordens-frete/actions";
 import { descreverDivergencia, sugerirNfPalete } from "@/lib/paletes";
-import { duplicataNaEntrada, type NotaLancada } from "@/lib/duplicatas";
+import { acharDuplicata, normalizarNf, type NotaLancada } from "@/lib/duplicatas";
+import { formatarMoeda } from "@/lib/utils";
+import { Aviso, Escolha, Secao } from "./CamposMov";
 import { inteiroNaoNegativo, montarEntrada, temNotaPalete, type PaleteEntrada } from "@/lib/entrada";
 import Manifesto, { ManifestoItem, ManifestoPalete } from "./Manifesto";
 
@@ -99,7 +101,7 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
     [ofs]
   );
   // Compara o que ja foi digitado, mesmo com o resto do formulario incompleto.
-  const repetida = duplicataNaEntrada(
+  const repetida = acharDuplicata(
     numeroOF,
     [
       ...itens
@@ -186,139 +188,129 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
     .filter((item) => item.produto_id && parseFloat(item.valor) > 0)
     .reduce((soma, item) => soma + calcularQtdCaixas(item) * parseFloat(item.valor), 0);
 
+  const umaLinhaSo = itens.length === 1;
+
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
-      <form onSubmit={handleSubmit} className="mov-form flex flex-col gap-5 min-w-0">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5 max-w-2xl">
-          <div className="rom-campo">
-            <label htmlFor="entrada-of" className="rom-label">Numero da OF</label>
-            <input
-              id="entrada-of"
-              type="text"
-              value={numeroOF}
-              onChange={(e) => setNumeroOF(e.target.value)}
-              className="rom-input"
-              placeholder="6100181424"
-            />
-          </div>
-          <div className="rom-campo">
-            <label className="rom-label">
-              Transportadora <span className="normal-case tracking-normal font-normal">(opcional)</span>
-            </label>
-            <div className="flex items-center gap-5 py-1.5" role="group" aria-label="Transportadora">
-              {(["MA TRANSP", "OUTRAS"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  aria-pressed={transportadora === t}
-                  onClick={() => setTransportadora(transportadora === t ? "" : t)}
-                  className="rom-radio"
-                >
-                  <span className="rom-radio-marca" aria-hidden="true" />
-                  {t}
-                </button>
-              ))}
+    <div className="es-layout">
+      <form onSubmit={handleSubmit} className="es-form">
+        <Secao numero="01" titulo="Carga">
+          <div className="es-dois">
+            <div>
+              <label htmlFor="entrada-of" className="es-rotulo">Número da OF</label>
+              <input
+                id="entrada-of"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={numeroOF}
+                onChange={(e) => setNumeroOF(e.target.value)}
+                className="es-input es-num"
+                aria-invalid={repetida?.campo === "of"}
+              />
+            </div>
+            <div>
+              <span className="es-rotulo">Transportadora <small>(opcional)</small></span>
+              <Escolha
+                rotulo="Transportadora"
+                opcoes={["MA TRANSP", "OUTRAS"] as const}
+                valor={transportadora}
+                onEscolher={(t) => setTransportadora(transportadora === t ? "" : t)}
+              />
             </div>
           </div>
-        </div>
+          {repetida?.campo === "of" && <Aviso tom="erro">{repetida.mensagem}</Aviso>}
+        </Secao>
 
-        {/* Produtos / Notas */}
-        <div className="flex flex-col gap-2.5">
-          <label className="rom-label">Produtos / Notas</label>
-
-          {/* Cabecalho das colunas (some quando a linha empilha) */}
-          <div className="mov-grid mov-grid-head rom-cabecalho">
-            <span className="mov-col-label">Item</span>
-            <span className="mov-col-label">Produto</span>
-            <span className="mov-col-label">NF prod.{notaObrigatoria ? " *" : ""}</span>
-            <span className="mov-col-label text-right">Caixas</span>
-            <span className="mov-col-label text-right">Valor (R$/cx)</span>
-            <span className="sr-only">Ações</span>
+        <Secao numero="02" titulo="Produtos" dica="Quantidade em caixas">
+          {/* Os titulos aparecem uma vez so; no celular cada linha vira cartao. */}
+          <div className="es-cab es-grade-entrada" aria-hidden="true">
+            <span className="es-rotulo">Produto</span>
+            <span className="es-rotulo">NF do produto{notaObrigatoria ? " *" : ""}</span>
+            <span className="es-rotulo">Caixas</span>
+            <span className="es-rotulo">R$ / caixa</span>
+            <span />
           </div>
 
           {itens.map((item, index) => {
             const qtdEmCaixas = calcularQtdCaixas(item);
             const palDaLinha = paletesDaLinha(item);
+            const valor = parseFloat(item.valor);
+            const nfRepetida =
+              repetida?.campo === "produto" && !!item.numero.trim() && normalizarNf(item.numero) === repetida.nf;
 
             return (
-              <div key={item.uid} className="rom-linha mov-grid">
-                <div className="flex items-center gap-2">
-                  <span className="mov-col-label mov-label-linha">Item</span>
-                  <span className="rom-num">{String(index + 1).padStart(2, "0")}</span>
-                </div>
-
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">Produto</span>
+              <div key={item.uid} className="es-linha es-grade-entrada">
+                <div className="es-inteira min-w-0">
+                  <span className="es-rotulo">Produto{umaLinhaSo ? "" : ` ${index + 1}`}</span>
                   <select
                     value={item.produto_id}
                     onChange={(e) => atualizarItem(index, "produto_id", e.target.value)}
-                    className="rom-input rom-texto"
+                    className="es-input"
                     aria-label={`Produto da linha ${index + 1}`}
                   >
                     <option value="">Selecione...</option>
                     {produtos.map((p) => (
-                      <option key={p.id} value={p.id}>{p.nome} ({p.unidade})</option>
+                      <option key={p.id} value={p.id}>
+                        {p.nome}{p.unidade && p.unidade !== "cx" ? ` (${p.unidade})` : ""}
+                      </option>
                     ))}
                   </select>
                 </div>
 
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">NF produto</span>
+                <div className="es-inteira min-w-0">
+                  <span className="es-rotulo">NF do produto{notaObrigatoria ? " *" : ""}</span>
                   <input
                     type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
                     value={item.numero}
                     onChange={(e) => atualizarItem(index, "numero", e.target.value)}
-                    className="rom-input"
-                    placeholder="12345"
+                    className="es-input es-num"
+                    aria-invalid={nfRepetida}
                     aria-label={`NF do produto da linha ${index + 1}`}
                   />
                 </div>
 
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">Caixas</span>
+                <div className="min-w-0">
+                  <span className="es-rotulo">Caixas</span>
                   <input
                     type="number"
                     min="1"
                     step="1"
                     value={item.quantidade}
                     onChange={(e) => atualizarItem(index, "quantidade", e.target.value)}
-                    className="rom-input text-right"
+                    className="es-input es-num"
                     aria-label={`Quantidade de caixas da linha ${index + 1}`}
                   />
-                  {palDaLinha > 0 && (
-                    <span className="text-[10px] font-mono text-brand-muted text-right">≈ {palDaLinha} pal</span>
-                  )}
+                  {palDaLinha > 0 && <span className="es-calculo">≈ {palDaLinha} pal</span>}
                 </div>
 
-                <div className="flex flex-col gap-1 min-w-0">
-                  <span className="mov-col-label mov-label-linha">Valor (R$/cx)</span>
+                <div className="min-w-0">
+                  <span className="es-rotulo">R$ / caixa</span>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     value={item.valor}
                     onChange={(e) => atualizarItem(index, "valor", e.target.value)}
-                    className="rom-input text-right"
-                    placeholder="0,00"
+                    className="es-input es-num"
                     aria-label={`Valor unitário por caixa da linha ${index + 1}`}
                   />
-                  {qtdEmCaixas > 0 && parseFloat(item.valor) > 0 && (
-                    <span className="text-[10px] font-mono text-brand-primary text-right">
-                      = {(qtdEmCaixas * parseFloat(item.valor)).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                    </span>
+                  {qtdEmCaixas > 0 && valor > 0 && (
+                    <span className="es-calculo">= {formatarMoeda(qtdEmCaixas * valor)}</span>
                   )}
                 </div>
 
-                <div className="flex justify-end">
-                  {itens.length > 1 && (
+                <div className="es-acao">
+                  {!umaLinhaSo && (
                     <button
                       type="button"
                       onClick={() => setItens((prev) => prev.filter((_, i) => i !== index))}
-                      className="mov-icon-btn"
+                      className="es-remover"
                       title="Remover"
                       aria-label={`Remover a linha ${index + 1}`}
                     >
-                      <Icon icon="tabler:trash" width={14} />
+                      <Icon icon="tabler:trash" width={17} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -326,49 +318,38 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => setItens((prev) => [...prev, novoItem()])}
-            className="btn-action flex items-center gap-1.5 w-fit rounded-lg px-1 py-1"
-          >
-            <Icon icon="tabler:plus" width={13} aria-hidden="true" />
+          {repetida?.campo === "produto" && <Aviso tom="erro">{repetida.mensagem}</Aviso>}
+
+          <button type="button" onClick={() => setItens((prev) => [...prev, novoItem()])} className="es-botao-texto">
+            <Icon icon="tabler:plus" width={15} aria-hidden="true" />
             Adicionar item
           </button>
-        </div>
+        </Secao>
 
-        {/* Nota de palete */}
-        <div className="flex flex-col gap-2.5">
-          <label className="rom-label">
-            Nota de palete{" "}
-            <span className="normal-case tracking-normal font-normal">
-              (só o CHEP da nota precisa de saída; o físico fica anotado)
-            </span>
-          </label>
-
-          <div className="rom-linha grid grid-cols-1 sm:grid-cols-4 gap-x-6 gap-y-4">
-            <div className="rom-campo">
-              <label htmlFor="palete-nf" className="rom-label">NF palete</label>
+        <Secao numero="03" titulo="Nota de palete" dica="Só o CHEP da nota gera saldo" palete>
+          <div className="es-palete">
+            <div className="min-w-0">
+              <label htmlFor="palete-nf" className="es-rotulo">NF de palete</label>
               <input
                 id="palete-nf"
                 type="text"
+                inputMode="numeric"
+                autoComplete="off"
                 value={semNotaPalete ? "" : nfPalete}
                 disabled={semNotaPalete}
                 onChange={(e) => setNfPalete(e.target.value)}
-                className="rom-input disabled:opacity-40"
+                className="es-input es-num"
+                aria-invalid={repetida?.campo === "palete"}
               />
               {sugestaoNf && !nfPalete.trim() && !semNotaPalete && (
-                <button
-                  type="button"
-                  onClick={() => setNfPalete(sugestaoNf)}
-                  className="btn-action w-fit text-[11px] font-mono"
-                >
+                <button type="button" onClick={() => setNfPalete(sugestaoNf)} className="es-botao-texto font-mono">
                   usar {sugestaoNf}
                 </button>
               )}
             </div>
 
-            <div className="rom-campo">
-              <label htmlFor="palete-chep" className="rom-label">CHEP na nota</label>
+            <div className="min-w-0">
+              <label htmlFor="palete-chep" className="es-rotulo">CHEP na nota</label>
               <input
                 id="palete-chep"
                 type="number"
@@ -377,12 +358,12 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
                 value={semNotaPalete ? "0" : chepNota}
                 disabled={semNotaPalete}
                 onChange={(e) => setChepNota(e.target.value)}
-                className="rom-input text-right disabled:opacity-40"
+                className="es-input es-num"
               />
             </div>
 
-            <div className="rom-campo">
-              <label htmlFor="palete-fisico" className="rom-label">Paletes no físico</label>
+            <div className="min-w-0">
+              <label htmlFor="palete-fisico" className="es-rotulo">Paletes no físico</label>
               <input
                 id="palete-fisico"
                 type="number"
@@ -390,81 +371,48 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
                 step="1"
                 value={fisicoValor}
                 onChange={(e) => setFisicoQtd(e.target.value)}
-                className="rom-input text-right"
+                className="es-input es-num"
               />
-              {fisicoQtd === null && sugestaoFisico > 0 && (
-                <span className="text-[10px] font-mono text-brand-primary text-right">
-                  soma dos produtos
-                </span>
-              )}
+              {fisicoQtd === null && sugestaoFisico > 0 && <span className="es-calculo">soma dos produtos</span>}
               {/* Depois de editar, o campo para de acompanhar a soma; este botao
                   volta a acompanhar (inclusive se o operador apagou o valor). */}
               {fisicoQtd !== null && sugestaoFisico > 0 && fisicoQtd !== String(sugestaoFisico) && (
-                <button
-                  type="button"
-                  onClick={() => setFisicoQtd(null)}
-                  className="btn-action w-fit self-end text-[11px] font-mono"
-                >
+                <button type="button" onClick={() => setFisicoQtd(null)} className="es-botao-texto font-mono">
                   usar soma ({sugestaoFisico})
                 </button>
               )}
             </div>
 
-            <div className="rom-campo">
-              <span className="rom-label">Tipo no físico</span>
-              <div className="flex items-center gap-4 py-1.5" role="group" aria-label="Tipo de palete no físico">
-                {(["PBR", "CHEP"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    aria-pressed={fisicoTipo === t}
-                    onClick={() => setFisicoTipo(t)}
-                    className="rom-radio"
-                  >
-                    <span className="rom-radio-marca" aria-hidden="true" />
-                    {t}
-                  </button>
-                ))}
-              </div>
+            <div className="min-w-0">
+              <span className="es-rotulo">Tipo no físico</span>
+              <Escolha
+                rotulo="Tipo de palete no físico"
+                opcoes={["PBR", "CHEP"] as const}
+                valor={fisicoTipo}
+                onEscolher={setFisicoTipo}
+              />
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-brand-light w-fit">
-            <input
-              type="checkbox"
-              checked={semNotaPalete}
-              onChange={(e) => setSemNotaPalete(e.target.checked)}
-            />
+          <label className="es-marcar">
+            <input type="checkbox" checked={semNotaPalete} onChange={(e) => setSemNotaPalete(e.target.checked)} />
             Chegou sem nota de palete (registra só o físico, 0 CHEP)
           </label>
 
+          {repetida?.campo === "palete" && <Aviso tom="erro">{repetida.mensagem}</Aviso>}
           {divergencia && (
-            <p className="mov-aviso" role="status">
-              <Icon icon="tabler:alert-triangle" width={14} className="shrink-0" />
+            <Aviso tom="atencao">
               Nota diferente do físico: {divergencia}. A saída será dada só nos {chepNum} CHEP da nota.
-            </p>
+            </Aviso>
           )}
-        </div>
+        </Secao>
 
-        {repetida && (
-          <p className="mov-aviso" role="alert">
-            <Icon icon="tabler:copy-off" width={14} className="shrink-0" />
-            {repetida}
-          </p>
-        )}
-
-        {erro && erro !== repetida && (
-          <p className="mov-aviso" role="alert">
-            <Icon icon="tabler:alert-triangle" width={14} className="shrink-0" />
-            {erro}
-          </p>
-        )}
-
-        <div className="flex items-center gap-3">
-          <button type="submit" disabled={salvando} className="btn-primary">
+        <div className="es-rodape">
+          {erro && erro !== repetida?.mensagem && <Aviso tom="erro">{erro}</Aviso>}
+          <button type="submit" disabled={salvando || !!repetida} className="es-salvar">
             {salvando ? "Salvando..." : "Registrar entrada"}
           </button>
-          <button type="button" onClick={onFechar} className="btn-secondary">Limpar</button>
+          <button type="button" onClick={onFechar} className="es-limpar">Limpar</button>
         </div>
       </form>
 

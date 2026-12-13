@@ -42,18 +42,34 @@ function dia(iso: string): string {
 
 const nomeTipo = (t: NotaTipo) => (t === "palete" ? "NF de palete" : "NF de produto");
 
-/** Mensagem da primeira duplicata da entrada, ou null se esta tudo certo. */
-export function duplicataNaEntrada(
+/** Onde esta a duplicata, para a tela avisar perto do campo certo. */
+export type Duplicata = {
+  campo: "of" | "produto" | "palete";
+  /** NF repetida (normalizada), quando o problema e numa NF. */
+  nf?: string;
+  mensagem: string;
+};
+
+/** So a mensagem (o servidor nao precisa saber o campo). */
+export function duplicataNaEntrada(numeroOF: string, novas: NotaNova[], lancadas: NotaLancada[]): string | null {
+  return acharDuplicata(numeroOF, novas, lancadas)?.mensagem ?? null;
+}
+
+/** Primeira duplicata da entrada, ou null se esta tudo certo. */
+export function acharDuplicata(
   numeroOF: string,
   novas: NotaNova[],
   lancadas: NotaLancada[]
-): string | null {
+): Duplicata | null {
   const of = numeroOF.trim();
   const daOf = lancadas.filter((n) => n.ofNumero.trim() === of);
   const produtoDaOf = daOf.find((n) => n.tipo === "produto");
 
   if (produtoDaOf && novas.some((n) => n.tipo === "produto")) {
-    return `A OF ${of} já foi lançada em ${dia(produtoDaOf.createdAt)}. Confira o número.`;
+    return {
+      campo: "of",
+      mensagem: `A OF ${of} já foi lançada em ${dia(produtoDaOf.createdAt)}. Confira o número.`,
+    };
   }
 
   const produtos = new Set(
@@ -64,18 +80,25 @@ export function duplicataNaEntrada(
   for (const p of paletes) {
     const nf = normalizarNf(p.numero);
     if (nf === "0") {
-      return "NF de palete zerada. Se chegou sem nota, marque \"Chegou sem nota de palete\".";
+      return {
+        campo: "palete",
+        nf,
+        mensagem: "NF de palete zerada. Se chegou sem nota, marque \"Chegou sem nota de palete\".",
+      };
     }
     if (nf && produtos.has(nf)) {
-      return `A NF ${nf} está como produto e como palete. Uma das duas está errada.`;
+      return { campo: "palete", nf, mensagem: `A NF ${nf} está como produto e como palete. Uma das duas está errada.` };
     }
     if (!nf && daOf.some((n) => n.tipo === "palete" && !n.numero?.trim())) {
-      return `A OF ${of} já tem um registro de palete sem nota. Para corrigir, use Editar no painel Paletes.`;
+      return {
+        campo: "palete",
+        mensagem: `A OF ${of} já tem um registro de palete sem nota. Para corrigir, use Editar no painel Paletes.`,
+      };
     }
   }
   const nfsPalete = paletes.map((p) => normalizarNf(p.numero));
   if (new Set(nfsPalete).size !== nfsPalete.length) {
-    return "A mesma NF de palete está repetida nesta entrada.";
+    return { campo: "palete", mensagem: "A mesma NF de palete está repetida nesta entrada." };
   }
 
   const porNf = new Map<string, NotaLancada>();
@@ -86,7 +109,12 @@ export function duplicataNaEntrada(
   for (const n of novas) {
     const ja = porNf.get(normalizarNf(n.numero));
     if (ja) {
-      return `A ${nomeTipo(n.tipo)} ${normalizarNf(n.numero)} já foi lançada em ${dia(ja.createdAt)}, na OF ${ja.ofNumero}.`;
+      const nf = normalizarNf(n.numero);
+      return {
+        campo: n.tipo,
+        nf,
+        mensagem: `A ${nomeTipo(n.tipo)} ${nf} já foi lançada em ${dia(ja.createdAt)}, na OF ${ja.ofNumero}.`,
+      };
     }
   }
   return null;
