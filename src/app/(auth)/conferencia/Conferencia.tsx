@@ -17,6 +17,7 @@ export type BaixaDetalhada = {
   quantidade: number;
   observacao: string | null;
   of_saida: string | null;
+  user_id?: string | null;
   created_at: string;
   notas?: {
     id: string;
@@ -49,6 +50,8 @@ function divergenciaDaNota(n: Nota): string | null {
 type Props = {
   ofs: OrdemFrete[];
   baixas: BaixaDetalhada[];
+  /** Nome de quem lancou, por user_id (so usuarios da propria empresa). */
+  nomes: Record<string, string>;
   role: "admin" | "operador" | "visualizador";
 };
 
@@ -73,7 +76,7 @@ function fmtData(iso: string) {
 }
 
 
-export default function Conferencia({ ofs, baixas, role }: Props) {
+export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
   const router = useRouter();
   const podeEstornar = role === "admin" || role === "operador";
   const podeExcluirEntrada = role === "admin";
@@ -197,6 +200,12 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
     else { setToast(`Entrada da OF ${of.numero} excluída.`); router.refresh(); }
   }
 
+  /** " • por Fulano", ou nada quando o lancamento e antigo e nao tem usuario. */
+  function por(userId: string | null | undefined): string {
+    const nome = userId ? nomes[userId] : undefined;
+    return nome ? ` • por ${nome}` : "";
+  }
+
   return (
     <div className="flex flex-col gap-6 romaneio">
       <div>
@@ -261,6 +270,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                     <span className="rom-doc-id">{c.ofSaida ?? "sem OF"}</span>
                     <span className="text-xs text-brand-muted">
                       {fmtData(c.createdAt)}
+                      {por(c.itens.find((i) => i.user_id)?.user_id)}
                       {c.observacao ? ` • ${c.observacao}` : ""}
                     </span>
                   </div>
@@ -376,7 +386,7 @@ export default function Conferencia({ ofs, baixas, role }: Props) {
                     <div className="flex flex-col gap-0.5">
                       <span className="rom-doc-tipo">OF de entrada</span>
                       <span className="rom-doc-id">{of.numero}</span>
-                      <span className="text-xs text-brand-muted">{fmtData(of.created_at)}</span>
+                      <span className="text-xs text-brand-muted">{fmtData(of.created_at)}{por(of.user_id)}</span>
                     </div>
 
                     <div className="flex items-center gap-3">

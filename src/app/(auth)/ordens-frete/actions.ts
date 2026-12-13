@@ -165,6 +165,18 @@ export async function criarEntradaOF(dados: DadosEntrada) {
 
   if (error) return { erro: mapErroRpc(error.message) };
 
+  // Fica no historico mesmo se a entrada for excluida depois.
+  await logAuditoria({
+    acao: "criar_entrada",
+    tabela: "ofs",
+    registro_id: data as string,
+    tenant_id: tenant.id,
+    detalhes: {
+      of: parse.data.numero,
+      notas: parse.data.notas.map((n) => ({ tipo: n.tipo, nf: n.numero, produto_id: n.produto_id, quantidade: n.quantidade_inicial })),
+    },
+  });
+
   revalidatePath("/ordens-frete");
   revalidatePath("/conferencia");
   revalidatePath("/estoque");
@@ -223,6 +235,8 @@ export async function registrarSaidaNota(dados: DadosSaida) {
   if (!parse.success) return { erro: parse.error.issues[0].message };
 
   const supabase = await createClient();
+  const tenant = await getTenant();
+  if (!tenant) return { erro: "Tenant nao encontrado." };
 
   // Valida saldo, cria a baixa e a movimentacao de saida de forma atomica.
   const { error } = await supabase.rpc("of_registrar_saida", {
@@ -233,6 +247,14 @@ export async function registrarSaidaNota(dados: DadosSaida) {
   });
 
   if (error) return { erro: mapErroRpc(error.message) };
+
+  await logAuditoria({
+    acao: "registrar_saida",
+    tabela: "nota_baixas",
+    registro_id: parse.data.of_saida,
+    tenant_id: tenant.id,
+    detalhes: { of_saida: parse.data.of_saida, itens: [{ nota_id: parse.data.nota_id, quantidade: parse.data.quantidade }] },
+  });
 
   revalidatePath("/ordens-frete");
   revalidatePath("/conferencia");
@@ -288,6 +310,14 @@ export async function registrarSaidaMultiNota(dados: DadosSaidaMulti) {
   });
 
   if (error) return { erro: mapErroRpc(error.message) };
+
+  await logAuditoria({
+    acao: "registrar_saida",
+    tabela: "nota_baixas",
+    registro_id: parse.data.of_saida,
+    tenant_id: tenant.id,
+    detalhes: { of_saida: parse.data.of_saida, itens: parse.data.itens },
+  });
 
   revalidatePath("/ordens-frete");
   revalidatePath("/conferencia");

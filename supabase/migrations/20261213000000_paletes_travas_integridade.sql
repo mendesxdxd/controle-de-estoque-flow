@@ -1,7 +1,5 @@
--- PENDENTE: NAO APLICADA. Precisa da aprovacao do dono do projeto.
--- (O bloqueio de seguranca do Claude Code nao deixou aplicar no banco de
--- producao sem a pessoa presente.)
---
+-- JA APLICADA em 2026-12-13 pelo dono do projeto, no SQL Editor do Supabase
+-- (por isso nao aparece no historico de migrations do Supabase).
 -- So acrescenta travas: nao altera nem apaga nenhum dado. Os dados atuais ja
 -- obedecem a todas (conferido em 2026-12-11: 0 NF de palete repetida na mesma
 -- OF, 0 saldo negativo, 0 nota de palete com CHEP > 0 sem NF).

@@ -1,4 +1,6 @@
-"use server";
+// Nao e Server Action: com "use server" qualquer um poderia chamar por POST e
+// forjar registro no historico. So codigo do servidor usa.
+import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
