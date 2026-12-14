@@ -31,9 +31,10 @@ type Props = {
   transportadora?: string | null;
   observacao?: string | null;
   itens: ManifestoItem[];
+  /** Total de produtos, em caixas. */
   total: number;
-  /** Unidade do total: a entrada e lancada em caixas, a saida em paletes. */
-  unidade: "caixas" | "paletes";
+  /** O mesmo total em paletes, so para conferir com a carga. */
+  totalPaletes?: number;
   /** Valor total da carga (R$). Na entrada vem do que foi digitado; na saida,
    *  do R$/cx da nota de origem de cada linha. */
   valorTotal?: number | null;
@@ -63,7 +64,7 @@ export default function Manifesto({
   observacao,
   itens,
   total,
-  unidade,
+  totalPaletes = 0,
   valorTotal,
   aviso,
   paletes = [],
@@ -138,8 +139,14 @@ export default function Manifesto({
       <div className="pt-3.5">
         <div className="es-par">
           <span>Total de produtos</span>
-          <span className="es-forte">{fmt(total)} {unidade}</span>
+          <span className="es-forte">{fmt(total)} caixas</span>
         </div>
+        {totalPaletes > 0 && (
+          <div className="es-par">
+            <span />
+            <span className="es-calculo" style={{ marginTop: 0 }}>= {fmt(totalPaletes)} pal</span>
+          </div>
+        )}
         {typeof valorTotal === "number" && valorTotal > 0 && (
           <div className="mt-3">
             <span className="es-dica">Valor total da carga</span>

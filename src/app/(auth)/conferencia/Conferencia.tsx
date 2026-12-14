@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
 import { Nota, NotaTipo, OrdemFrete, PaleteTipo, Produto } from "@/types";
-import { paletesOuCaixas } from "@/lib/estoque";
+import { paletesDe } from "@/lib/estoque";
+import { agruparPor, juntarNotas } from "@/lib/notasJuntas";
 import { descreverDivergencia, OF_DESCONHECIDA } from "@/lib/paletes";
 import { estornarCarregamento, estornarSaida, excluirOF } from "@/app/(auth)/ordens-frete/actions";
 import Toast from "@/components/shared/Toast";
@@ -34,6 +35,26 @@ export type BaixaDetalhada = {
   } | null;
 };
 
+/** Saida como aparece na tela; `ids` sao as baixas por tras dela. */
+type BaixaJunta = BaixaDetalhada & { ids: string[] };
+
+/**
+ * A NF lancada em duas linhas sai em duas baixas. So junta as que foram
+ * registradas no mesmo instante, ou seja, na mesma saida.
+ */
+function juntarBaixas(baixas: BaixaDetalhada[]): BaixaJunta[] {
+  return agruparPor(baixas, (b) => {
+    const n = b.notas;
+    return n && n.tipo === "produto" && n.numero && n.ofs && b.of_saida
+      ? [b.of_saida, b.created_at, n.ofs.numero, n.produto_id, n.numero, Number(n.valor_unitario ?? 0)].join("|")
+      : b.id;
+  }).map((partes) => ({
+    ...partes[0],
+    quantidade: partes.reduce((soma, p) => soma + Number(p.quantidade), 0),
+    ids: partes.map((p) => p.id),
+  }));
+}
+
 function ehPalete(b: BaixaDetalhada): boolean {
   return b.notas?.tipo === "palete";
 }
@@ -55,13 +76,20 @@ type Props = {
   role: "admin" | "operador" | "visualizador";
 };
 
+/** Equivalente em paletes embaixo das caixas (some em produto sem palete). */
+function Paletes({ cx, cxp }: { cx: number; cxp: number | null | undefined }) {
+  const pal = paletesDe(cx, cxp);
+  return pal === null ? null : <span className="block text-[10px] text-brand-light">{fmt(pal)} pal</span>;
+}
+
 type Carregamento = {
   chave: string;
   ofSaida: string | null;
   createdAt: string;
   observacao: string | null;
-  itens: BaixaDetalhada[];
-  /** Paletes de produto (convertidos das caixas). */
+  itens: BaixaJunta[];
+  /** Caixas de produto, e o equivalente em paletes. */
+  totalCx: number;
   totalPal: number;
   /** Paletes CHEP baixados nas NFs de palete -- contagem separada. */
   totalChep: number;
@@ -86,17 +114,19 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
   const [processando, setProcessando] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const saidas = useMemo(() => juntarBaixas(baixas), [baixas]);
+
   /** Notas que ja tiveram saida: a entrada delas nao pode ser excluida direto. */
   const notasComBaixa = useMemo(() => {
     const m = new Map<string, number>();
-    for (const b of baixas) m.set(b.nota_id, (m.get(b.nota_id) ?? 0) + 1);
+    for (const b of saidas) m.set(b.nota_id, (m.get(b.nota_id) ?? 0) + 1);
     return m;
-  }, [baixas]);
+  }, [saidas]);
 
   // Um carregamento e o conjunto de baixas que compartilham a mesma OF de saida.
   const carregamentos = useMemo(() => {
     const mapa = new Map<string, Carregamento>();
-    for (const b of baixas) {
+    for (const b of saidas) {
       // Baixas anteriores ao campo nao tem OF de saida: cada uma vira seu proprio
       // grupo, para nunca juntar carregamentos distintos sob uma chave vazia.
       const chave = b.of_saida ?? `__sem_of__${b.id}`;
@@ -108,6 +138,7 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
           createdAt: b.created_at,
           observacao: b.observacao,
           itens: [],
+          totalCx: 0,
           totalPal: 0,
           totalChep: 0,
           totalValor: 0,
@@ -118,13 +149,14 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
       if (ehPalete(b)) {
         grupo.totalChep += Number(b.quantidade);
       } else {
-        grupo.totalPal += paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete);
+        grupo.totalCx += Number(b.quantidade);
+        grupo.totalPal += paletesDe(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete) ?? 0;
         grupo.totalValor += Number(b.quantidade) * Number(b.notas?.valor_unitario ?? 0);
       }
       if (b.created_at > grupo.createdAt) grupo.createdAt = b.created_at;
     }
     return [...mapa.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  }, [baixas]);
+  }, [saidas]);
 
   const carregamentosFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
@@ -162,7 +194,8 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
     if (!c.ofSaida) return;
     if (!confirm(
       `Estornar o carregamento da OF ${c.ofSaida}?\n\n` +
-      `${c.itens.length} saída(s), ${fmt(c.totalPal)} paletes` +
+      `${c.itens.length} saída(s), ${fmt(c.totalCx)} caixas` +
+      (c.totalPal > 0 ? ` (${fmt(c.totalPal)} pal)` : "") +
       (c.totalChep > 0 ? ` e ${fmt(c.totalChep)} CHEP` : "") +
       ` voltam para o saldo das notas.`
     )) return;
@@ -174,14 +207,14 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
     else { setToast(`Carregamento estornado (${r?.estornadas ?? 0} saídas).`); router.refresh(); }
   }
 
-  async function handleEstornarItem(b: BaixaDetalhada) {
+  async function handleEstornarItem(b: BaixaJunta) {
     const msg = ehPalete(b)
       ? `${fmt(Number(b.quantidade))} paletes CHEP voltam para o saldo da NF de palete ${b.notas?.numero ?? ""}.`
-      : `${fmt(paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))} paletes voltam para o saldo da nota.`;
+      : `${fmt(Number(b.quantidade))} caixas voltam para o saldo da nota.`;
     if (!confirm(`Estornar esta saída?\n\n${msg}`)) return;
 
     setProcessando(b.id);
-    const r = await estornarSaida(b.id);
+    const r = await estornarSaida(b.ids);
     setProcessando(null);
     if (r?.erro) setToast(r.erro);
     else { setToast("Saída estornada."); router.refresh(); }
@@ -278,7 +311,13 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
                   <div className="flex items-center gap-4">
                     <div className="text-right">
                       <p className="mov-col-label">Total</p>
-                      <p className="text-lg font-bold td-num text-red-400">{fmt(c.totalPal)} pal</p>
+                      {/* Baixa so de palete: "0 cx" nao diz nada, o CHEP vem logo abaixo. */}
+                      {(c.totalCx > 0 || c.totalChep === 0) && (
+                        <p className="text-lg font-bold td-num text-red-400">{fmt(c.totalCx)} cx</p>
+                      )}
+                      {c.totalPal > 0 && (
+                        <p className="text-xs td-num text-brand-light">{fmt(c.totalPal)} pal</p>
+                      )}
                       {c.totalChep > 0 && (
                         <p className="text-xs font-bold td-num text-sky-400">+ {fmt(c.totalChep)} CHEP</p>
                       )}
@@ -305,7 +344,7 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
                         <th>Produto</th>
                         <th style={{ width: 120 }}>OF origem</th>
                         <th style={{ width: 90 }}>NF</th>
-                        <th style={{ width: 90 }} className="text-right">Paletes</th>
+                        <th style={{ width: 90 }} className="text-right">Quantidade</th>
                         <th style={{ width: 120 }} className="text-right">Valor</th>
                         <th style={{ width: 90 }} />
                       </tr>
@@ -332,10 +371,8 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
                               <td className="td-num text-brand-light text-xs">{b.notas?.ofs?.numero ?? "—"}</td>
                               <td className="td-num text-brand-light text-xs">{b.notas?.numero ?? "—"}</td>
                               <td className="td-num text-right text-white text-sm">
-                                {fmt(paletesOuCaixas(Number(b.quantidade), b.notas?.produtos?.caixas_por_palete))} pal
-                                <span className="block text-[10px] text-brand-muted">
-                                  {fmt(Number(b.quantidade))} cx
-                                </span>
+                                {fmt(Number(b.quantidade))} cx
+                                <Paletes cx={Number(b.quantidade)} cxp={b.notas?.produtos?.caixas_por_palete} />
                               </td>
                               <td className="td-num text-right text-white text-sm">
                                 {formatarMoeda(Number(b.notas?.valor_unitario ?? 0))}/cx
@@ -376,8 +413,8 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
         ) : (
           <div className="flex flex-col gap-3">
             {entradasFiltradas.map((of) => {
-              const notas = of.notas ?? [];
-              const saidasNaOf = notas.reduce((soma, n) => soma + (notasComBaixa.get(n.id) ?? 0), 0);
+              const notas = juntarNotas(of.notas ?? []);
+              const saidasNaOf = (of.notas ?? []).reduce((soma, n) => soma + (notasComBaixa.get(n.id) ?? 0), 0);
               const travada = saidasNaOf > 0;
 
               return (
@@ -440,7 +477,6 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
                               </tr>
                             );
                           }
-                          const cxp = n.produtos?.caixas_por_palete ?? null;
                           return (
                             <tr key={n.id}>
                               <td><span className="rom-num">{String(i + 1).padStart(2, "0")}</span></td>
@@ -448,10 +484,8 @@ export default function Conferencia({ ofs, baixas, nomes, role }: Props) {
                               <td className="td-num text-brand-light text-xs">{n.numero ?? "—"}</td>
                               <td className="td-num text-brand-light text-xs">{n.nf_palete ?? "—"}</td>
                               <td className="td-num text-right text-white text-sm">
-                                {fmt(paletesOuCaixas(Number(n.quantidade_inicial), cxp))} pal
-                                <span className="block text-[10px] text-brand-muted">
-                                  {fmt(Number(n.quantidade_inicial))} cx
-                                </span>
+                                {fmt(Number(n.quantidade_inicial))} cx
+                                <Paletes cx={Number(n.quantidade_inicial)} cxp={n.produtos?.caixas_por_palete} />
                               </td>
                             </tr>
                           );

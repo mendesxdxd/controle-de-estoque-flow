@@ -3,7 +3,9 @@
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "@iconify/react";
 import { OrdemFrete, NotaSaldo } from "@/types";
-import { caixasDe, paletesOuCaixas } from "@/lib/estoque";
+import { paletesDe } from "@/lib/estoque";
+import { juntarNotas, repartir, type Parte } from "@/lib/notasJuntas";
+import { paleteQuebrado } from "@/lib/saida";
 import { registrarSaidaMultiNota } from "@/app/(auth)/ordens-frete/actions";
 import Manifesto, { ManifestoItem, ManifestoPalete } from "./Manifesto";
 import { formatarNumero as fmt, formatarMoeda as fmtMoeda } from "@/lib/utils";
@@ -19,6 +21,8 @@ type Props = {
 
 type NotaDisp = {
   notaId: string;
+  /** Registros por tras da nota: a mesma NF pode ter sido lancada em duas linhas. */
+  partes: Parte[];
   produtoId: string;
   produtoNome: string;
   ofId: string;
@@ -38,6 +42,7 @@ type LinhaSaida = {
   uid: number;
   produtoId: string;
   notaId: string;
+  /** Caixas, como digitado. */
   quantidade: string;
 };
 /** NF de palete com CHEP em aberto (o unico palete que precisa de saida). */
@@ -59,6 +64,12 @@ type LinhaPalete = {
   quantidade: string;
 };
 
+/** "= 22 pal" ao lado das caixas; null quando o produto nao e paletizado. */
+function emPaletes(cx: number, cxp: number | null): string | null {
+  const pal = paletesDe(cx, cxp);
+  return pal === null ? null : `${fmt(pal)} pal`;
+}
+
 let seqLinha = 0;
 function novaLinha(): LinhaSaida {
   return { uid: seqLinha++, produtoId: "", notaId: "", quantidade: "" };
@@ -79,6 +90,10 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   const [observacao, setObservacao] = useState("");
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
+  // Linha sendo digitada: "1870" passa por 1, 18 e 187, que nao fecham palete.
+  const [digitando, setDigitando] = useState<number | null>(null);
+  // Caixa solta que o operador ja confirmou (linha:quantidade).
+  const [soltasConfirmadas, setSoltasConfirmadas] = useState("");
   // Trava sincrona contra duplo clique (ver FormularioEntrada).
   const enviandoRef = useRef(false);
 
@@ -92,12 +107,14 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   const notasDisp = useMemo(() => {
     const arr: NotaDisp[] = [];
     for (const of of ofs) {
-      for (const n of of.notas ?? []) {
+      for (const n of juntarNotas(of.notas ?? [])) {
         if (n.tipo !== "produto" || !n.produto_id) continue;
-        const saldoCx = saldoPorNota.get(n.id) ?? 0;
+        const partes = n.ids.map((id) => ({ notaId: id, saldo: Math.max(0, saldoPorNota.get(id) ?? 0) }));
+        const saldoCx = partes.reduce((soma, p) => soma + p.saldo, 0);
         if (saldoCx <= 0) continue;
         arr.push({
           notaId: n.id,
+          partes,
           produtoId: n.produto_id,
           produtoNome: n.produtos?.nome ?? "Produto",
           ofId: of.id,
@@ -164,6 +181,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   const todasNotasUsadas = notasUsadas.size >= notasDisp.length;
 
   function atualizarLinha(index: number, campo: keyof LinhaSaida, valor: string) {
+    setErro("");
     setLinhas((prev) =>
       prev.map((l, i) => {
         if (i !== index) return l;
@@ -174,15 +192,21 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
     );
   }
 
-  /** Saldo da nota da linha, em paletes. */
+  /** Saldo da nota da linha, em caixas. */
   function saldoDaLinha(linha: LinhaSaida): number {
+    return notaPorId.get(linha.notaId)?.saldoCx ?? 0;
+  }
+
+  /** Quantidade que nao fecha palete (provavel "22" querendo dizer 22 paletes). */
+  function quebradoDaLinha(linha: LinhaSaida) {
     const nota = notaPorId.get(linha.notaId);
-    return nota ? paletesOuCaixas(nota.saldoCx, nota.cxp) : 0;
+    if (!nota || excedeuLinha(linha)) return null;
+    return paleteQuebrado(Number(linha.quantidade), nota.cxp, nota.saldoCx);
   }
 
   function excedeuLinha(linha: LinhaSaida): boolean {
     if (!linha.notaId) return false;
-    return (Number(linha.quantidade) || 0) > saldoDaLinha(linha) + 1e-9;
+    return (Number(linha.quantidade) || 0) > saldoDaLinha(linha);
   }
 
   // ---- Paletes CHEP ----
@@ -234,7 +258,11 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
       };
     });
 
-  const totalPaletes = linhas.reduce((soma, l) => soma + (Number(l.quantidade) || 0), 0);
+  const totalCaixas = linhas.reduce((soma, l) => soma + (Number(l.quantidade) || 0), 0);
+  const totalPaletes = linhas.reduce(
+    (soma, l) => soma + (paletesDe(Number(l.quantidade) || 0, notaPorId.get(l.notaId)?.cxp) ?? 0),
+    0
+  );
   const algumaExcede = linhas.some(excedeuLinha) || linhasPalete.some(excedeuPalete);
 
   const itensManifesto: ManifestoItem[] = linhas
@@ -247,7 +275,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
         nfProduto: nota.nfProduto,
         nfPalete: nota.nfPalete,
         quantidade: qtd,
-        detalhe: `OF ${nota.ofNumero}${nota.cxp && qtd > 0 ? ` · = ${fmt(caixasDe(qtd, nota.cxp))} cx` : ""}`,
+        detalhe: `OF ${nota.ofNumero}${nota.cxp && qtd > 0 ? ` · = ${emPaletes(qtd, nota.cxp)}` : ""}`,
       };
     });
 
@@ -255,8 +283,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   const valorTotal = linhas.reduce((soma, l) => {
     const nota = notaPorId.get(l.notaId);
     if (!nota || nota.valorUnitario <= 0) return soma;
-    const qtd = Number(l.quantidade) || 0;
-    return soma + caixasDe(qtd, nota.cxp) * nota.valorUnitario;
+    return soma + (Number(l.quantidade) || 0) * nota.valorUnitario;
   }, 0);
 
   async function handleSubmit(e: React.SyntheticEvent) {
@@ -304,26 +331,35 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
         return;
       }
       const qtd = Number(linha.quantidade);
-      if (!qtd || qtd <= 0) {
-        setErro("A quantidade de cada linha deve ser maior que zero.");
+      if (!Number.isInteger(qtd) || qtd <= 0) {
+        setErro("A quantidade de caixas de cada produto deve ser um número inteiro maior que zero.");
         return;
       }
-      if (qtd > saldoDaLinha(linha) + 1e-9) {
+      if (qtd > saldoDaLinha(linha)) {
         const nota = notaPorId.get(linha.notaId)!;
-        setErro(`Saldo insuficiente na OF ${nota.ofNumero}. Disponivel: ${fmt(saldoDaLinha(linha))} paletes.`);
+        setErro(`Saldo insuficiente na OF ${nota.ofNumero}. Disponível: ${fmt(saldoDaLinha(linha))} caixas.`);
         return;
       }
     }
 
+    // Caixa solta pode sair, mas so depois de o operador ver o aviso: quem
+    // digita "22" e aperta Enter baixaria 22 caixas em vez de 22 paletes.
+    const soltas = linhasProduto.filter(quebradoDaLinha);
+    const assinatura = soltas.map((l) => `${l.uid}:${l.notaId}:${l.quantidade}`).join("|");
+    if (soltas.length > 0 && assinatura !== soltasConfirmadas) {
+      setDigitando(null);
+      setSoltasConfirmadas(assinatura);
+      const quais = soltas
+        .map((l) => `${fmt(Number(l.quantidade))} caixas de ${notaPorId.get(l.notaId)!.produtoNome}`)
+        .join(", ");
+      setErro(`Confira: ${quais} não fecha palete. Se for isso mesmo, clique em Registrar saída de novo.`);
+      return;
+    }
+
     const itens = [
-      ...linhasProduto.map((linha) => {
-        const nota = notaPorId.get(linha.notaId)!;
-        const qtd = Number(linha.quantidade);
-        return {
-          nota_id: linha.notaId,
-          quantidade: caixasDe(qtd, nota.cxp),
-        };
-      }),
+      ...linhasProduto.flatMap((linha) =>
+        repartir(notaPorId.get(linha.notaId)!.partes, Number(linha.quantidade))
+      ),
       // Nota de palete: a baixa e direto em paletes CHEP, sem conversao.
       ...linhasPalete.map((linha) => ({
         nota_id: linha.notaId,
@@ -395,11 +431,11 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
           </div>
         </Secao>
 
-        <Secao numero="02" titulo="Produtos" dica="Quantidade em paletes">
+        <Secao numero="02" titulo="Produtos" dica="Quantidade em caixas">
           <div className="es-cab es-grade-saida" aria-hidden="true">
             <span className="es-rotulo">Produto</span>
             <span className="es-rotulo">Nota de origem</span>
-            <span className="es-rotulo">Paletes</span>
+            <span className="es-rotulo">Caixas</span>
             <span />
           </div>
 
@@ -407,6 +443,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
             const nota = notaPorId.get(linha.notaId) ?? null;
             const saldo = saldoDaLinha(linha);
             const excedeu = excedeuLinha(linha);
+            const quebrado = quebradoDaLinha(linha);
             const qtd = Number(linha.quantidade) || 0;
 
             // Notas do produto da linha, tirando as ja usadas em outras linhas.
@@ -447,7 +484,8 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                       <option key={n.notaId} value={n.notaId}>
                         OF {n.ofNumero}
                         {n.nfProduto ? ` • NF ${n.nfProduto}` : ""}
-                        {n.nfPalete ? ` • PAL ${n.nfPalete}` : ""} • {fmt(paletesOuCaixas(n.saldoCx, n.cxp))} pal
+                        {n.nfPalete ? ` • PAL ${n.nfPalete}` : ""} • {fmt(n.saldoCx)} cx
+                        {n.cxp ? ` (${emPaletes(n.saldoCx, n.cxp)})` : ""}
                         {n.valorUnitario > 0 ? ` • ${fmtMoeda(n.valorUnitario)}/cx` : ""}
                       </option>
                     ))}
@@ -455,16 +493,18 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                 </div>
 
                 <div className="es-inteira min-w-0">
-                  <span className="es-rotulo">Paletes</span>
+                  <span className="es-rotulo">Caixas</span>
                   <input
                     type="number"
-                    min="0"
-                    step="any"
+                    min="1"
+                    step="1"
                     value={linha.quantidade}
+                    onFocus={() => setDigitando(linha.uid)}
+                    onBlur={() => setDigitando(null)}
                     onChange={(e) => atualizarLinha(index, "quantidade", e.target.value)}
                     className="es-input es-num"
                     aria-invalid={excedeu}
-                    aria-label={`Quantidade da linha ${index + 1}`}
+                    aria-label={`Quantidade de caixas da linha ${index + 1}`}
                   />
                 </div>
 
@@ -487,7 +527,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                 {nota && (
                   <div className="es-meta">
                     <span className="es-etiqueta" data-tom={excedeu ? "erro" : undefined}>
-                      Disponível: {fmt(saldo)} paletes
+                      Disponível: {fmt(saldo)} cx{nota.cxp ? ` (${emPaletes(saldo, nota.cxp)})` : ""}
                     </span>
                     <span className="font-mono">
                       OF {nota.ofNumero}
@@ -496,17 +536,37 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                       {nota.valorUnitario > 0 ? ` · ${fmtMoeda(nota.valorUnitario)}/cx` : ""}
                     </span>
                     {nota.cxp && qtd > 0 && (
-                      <span className="es-calculo">= {fmt(caixasDe(qtd, nota.cxp))} caixas</span>
+                      <span className="es-calculo">= {emPaletes(qtd, nota.cxp)}</span>
                     )}
                     {nota.valorUnitario > 0 && qtd > 0 && (
-                      <span className="es-calculo">= {fmtMoeda(caixasDe(qtd, nota.cxp) * nota.valorUnitario)}</span>
+                      <span className="es-calculo">= {fmtMoeda(qtd * nota.valorUnitario)}</span>
                     )}
                   </div>
                 )}
 
                 {excedeu && (
                   <div className="es-meta">
-                    <Aviso tom="erro">Excede o saldo desta nota em {fmt(qtd - saldo)} paletes.</Aviso>
+                    <Aviso tom="erro">Excede o saldo desta nota em {fmt(qtd - saldo)} caixas.</Aviso>
+                  </div>
+                )}
+
+                {quebrado && digitando !== linha.uid && (
+                  <div className="es-meta">
+                    <Aviso tom="atencao">
+                      {fmt(qtd)} caixas não fecha palete ({nota?.cxp} cx cada).
+                      {quebrado.seForPalete !== null && (
+                        <>
+                          {" "}Quis dizer {fmt(qtd)} {qtd === 1 ? "palete" : "paletes"}?{" "}
+                          <button
+                            type="button"
+                            onClick={() => atualizarLinha(index, "quantidade", String(quebrado.seForPalete))}
+                            className="es-trocar"
+                          >
+                            Trocar para {fmt(quebrado.seForPalete)} caixas
+                          </button>
+                        </>
+                      )}
+                    </Aviso>
                   </div>
                 )}
               </div>
@@ -625,7 +685,14 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
 
         <div className="es-rodape">
           {erro && <Aviso tom="erro">{erro}</Aviso>}
-          <button type="submit" disabled={salvando} className="es-salvar">
+          {/* O clique nao tira o foco do campo: o aviso que aparece na saida do
+              foco empurraria o botao e o clique se perderia. */}
+          <button
+            type="submit"
+            disabled={salvando}
+            onMouseDown={(e) => e.preventDefault()}
+            className="es-salvar"
+          >
             {salvando ? "Registrando..." : "Registrar saída"}
           </button>
           <button type="button" onClick={onFechar} className="es-limpar">Limpar</button>
@@ -638,8 +705,8 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
         observacao={observacao.trim() || null}
         itens={itensManifesto}
         paletes={paletesManifesto}
-        total={totalPaletes}
-        unidade="paletes"
+        total={totalCaixas}
+        totalPaletes={totalPaletes}
         valorTotal={valorTotal}
         aviso={algumaExcede ? "Alguma linha excede o saldo da nota." : null}
       />

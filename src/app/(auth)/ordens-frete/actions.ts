@@ -185,7 +185,8 @@ export async function criarEntradaOF(dados: DadosEntrada) {
 }
 
 const schemaEditarValor = z.object({
-  nota_id: z.string().uuid(),
+  // A mesma NF pode estar em duas linhas: o preco muda nas duas de uma vez.
+  nota_ids: z.array(z.string().uuid()).min(1).max(20),
   valor_unitario: z.number().nonnegative().max(9999999),
 });
 
@@ -208,7 +209,7 @@ export async function editarValorNota(dados: z.infer<typeof schemaEditarValor>) 
   const { error } = await supabase
     .from("notas")
     .update({ valor_unitario: parse.data.valor_unitario })
-    .eq("id", parse.data.nota_id)
+    .in("id", parse.data.nota_ids)
     .eq("tenant_id", tenant.id)
     .eq("tipo", "produto");
 
@@ -217,9 +218,9 @@ export async function editarValorNota(dados: z.infer<typeof schemaEditarValor>) 
   await logAuditoria({
     acao: "editar_valor_nota",
     tabela: "notas",
-    registro_id: parse.data.nota_id,
+    registro_id: parse.data.nota_ids[0],
     tenant_id: tenant.id,
-    detalhes: { valor_unitario: parse.data.valor_unitario },
+    detalhes: { valor_unitario: parse.data.valor_unitario, notas: parse.data.nota_ids },
   });
 
   revalidatePath("/ordens-frete");
@@ -326,27 +327,27 @@ export async function registrarSaidaMultiNota(dados: DadosSaidaMulti) {
   return { sucesso: true };
 }
 
-export async function estornarSaida(id: string) {
+/** Estorna uma saida. Sao varios ids quando a NF estava lancada em duas linhas. */
+export async function estornarSaida(ids: string[]) {
   try { await exigirRole("admin", "operador"); } catch { return { erro: "Sem permissao para estornar saidas." }; }
 
-  if (!z.string().uuid().safeParse(id).success) return { erro: "ID invalido." };
+  if (!z.array(z.string().uuid()).min(1).max(20).safeParse(ids).success) return { erro: "ID invalido." };
 
   const supabase = await createClient();
   const tenant = await getTenant();
   if (!tenant) return { erro: "Tenant nao encontrado." };
 
-  const { data: baixa } = await supabase
+  const { data: baixas } = await supabase
     .from("nota_baixas")
-    .select("nota_id, quantidade")
-    .eq("id", id)
-    .eq("tenant_id", tenant.id)
-    .single();
+    .select("id, nota_id, quantidade")
+    .in("id", ids)
+    .eq("tenant_id", tenant.id);
 
   // A movimentacao de saida vinculada e removida em cascata (baixa_id).
   const { error } = await supabase
     .from("nota_baixas")
     .delete()
-    .eq("id", id)
+    .in("id", ids)
     .eq("tenant_id", tenant.id);
 
   if (error) return { erro: "Erro ao estornar a saida." };
@@ -354,9 +355,9 @@ export async function estornarSaida(id: string) {
   await logAuditoria({
     acao: "estornar_saida",
     tabela: "nota_baixas",
-    registro_id: id,
+    registro_id: ids[0],
     tenant_id: tenant.id,
-    detalhes: { nota_id: baixa?.nota_id, quantidade: baixa?.quantidade },
+    detalhes: { baixas },
   });
 
   revalidatePath("/ordens-frete");

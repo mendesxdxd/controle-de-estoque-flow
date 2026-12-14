@@ -423,7 +423,6 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
         itens={itensManifesto}
         paletes={paletesManifesto}
         total={totalCaixas}
-        unidade="caixas"
         valorTotal={totalValor}
       />
     </div>

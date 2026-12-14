@@ -891,6 +891,7 @@
 
   .es-aviso { @apply flex items-start gap-2 rounded-md; padding: 9px 12px; margin-top: 10px; font-size: 13px; line-height: 1.45; border: 1px solid; }
   .es-aviso svg { margin-top: 2px; }
+  .es-trocar { @apply font-bold underline rounded; color: #fff; text-underline-offset: 3px; }
   .es-aviso[data-tom="erro"] { background: #321c26; border-color: #884052; color: #ffabb5; }
   .es-aviso[data-tom="atencao"] { background: #2c2519; border-color: #655030; color: #f4c374; }
 

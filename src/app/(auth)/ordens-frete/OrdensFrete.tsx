@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
 import { OrdemFrete, NotaSaldo, Nota } from "@/types";
-import { paletesOuCaixas } from "@/lib/estoque";
+import { paletesDe } from "@/lib/estoque";
+import { juntarNotas, type NotaJunta } from "@/lib/notasJuntas";
 import { editarValorNota } from "./actions";
 import { descreverDivergencia } from "@/lib/paletes";
 import { formatarNumero as fmt, formatarMoeda as fmtMoeda } from "@/lib/utils";
@@ -16,17 +17,13 @@ type Props = {
 };
 
 type NotaEnriquecida = {
-  nota: Nota;
+  nota: NotaJunta;
   ofId: string;
   ofNumero: string;
   ofCreatedAt: string;
   cxp: number | null;
   inicialCx: number;
-  baixadoCx: number;
   saldoCx: number;
-  inicialPal: number;
-  baixadoPal: number;
-  saldoPal: number;
   valorUnitario: number;
   valorSaldo: number;
 };
@@ -37,11 +34,11 @@ type Grupo = {
   unidade: string;
   cxp: number | null;
   notas: NotaEnriquecida[];
-  saldoPalTotal: number;
+  saldoCxTotal: number;
   valorSaldoTotal: number;
   /** Total recebido nas notas visiveis: e o numero que importa na aba "Usadas",
    *  onde o saldo e sempre zero. */
-  recebidoPalTotal: number;
+  recebidoCxTotal: number;
 };
 
 type Aba = "saldo" | "usadas" | "todos";
@@ -69,7 +66,7 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
     setErroValor("");
   }
 
-  async function salvarValor(notaId: string) {
+  async function salvarValor(notaIds: string[]) {
     const valor = parseFloat(valorInput);
     if (!(valor >= 0)) {
       setErroValor("Informe um valor válido.");
@@ -77,7 +74,7 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
     }
     setSalvandoValor(true);
     setErroValor("");
-    const resultado = await editarValorNota({ nota_id: notaId, valor_unitario: valor });
+    const resultado = await editarValorNota({ nota_ids: notaIds, valor_unitario: valor });
     setSalvandoValor(false);
     if (resultado?.erro) {
       setErroValor(resultado.erro);
@@ -96,15 +93,16 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
   const grupos = useMemo(() => {
     const map = new Map<string, Grupo>();
     for (const of of ofsIniciais) {
-      for (const nota of of.notas ?? []) {
+      for (const nota of juntarNotas(of.notas ?? [])) {
         // Aqui so notas de produto; as NFs de palete (CHEP) tem bloco proprio.
         if (nota.tipo !== "produto" || !nota.produto_id) continue;
 
         const cxp = nota.produtos?.caixas_por_palete ?? null;
-        const s = saldoPorNota.get(nota.id);
-        const inicialCx = Number(nota.quantidade_inicial);
-        const baixadoCx = s ? Number(s.total_baixado) : 0;
-        const saldoCx = s ? Number(s.saldo) : inicialCx;
+        const inicialCx = nota.quantidade_inicial;
+        const saldoCx = nota.ids.reduce((soma, id) => {
+          const s = saldoPorNota.get(id);
+          return soma + (s ? Number(s.saldo) : Number(of.notas?.find((n) => n.id === id)?.quantidade_inicial ?? 0));
+        }, 0);
         const valorUnitario = Number(nota.valor_unitario ?? 0);
 
         const key = nota.produto_id;
@@ -118,9 +116,9 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
             unidade,
             cxp,
             notas: [],
-            saldoPalTotal: 0,
+            saldoCxTotal: 0,
             valorSaldoTotal: 0,
-            recebidoPalTotal: 0,
+            recebidoCxTotal: 0,
           });
         }
         const grupo = map.get(key)!;
@@ -131,18 +129,14 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
           ofCreatedAt: of.created_at,
           cxp,
           inicialCx,
-          baixadoCx,
           saldoCx,
-          inicialPal: paletesOuCaixas(inicialCx, cxp),
-          baixadoPal: paletesOuCaixas(baixadoCx, cxp),
-          saldoPal: paletesOuCaixas(saldoCx, cxp),
           valorUnitario,
           valorSaldo: saldoCx * valorUnitario,
         };
         grupo.notas.push(item);
-        grupo.saldoPalTotal += item.saldoPal;
+        grupo.saldoCxTotal += item.saldoCx;
         grupo.valorSaldoTotal += item.valorSaldo;
-        grupo.recebidoPalTotal += item.inicialPal;
+        grupo.recebidoCxTotal += item.inicialCx;
       }
     }
     const arr = [...map.values()];
@@ -159,9 +153,9 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
         // nota zera, ela sai da lista viva e passa a existir so em "Usadas".
         const notasDaAba =
           filtro === "saldo"
-            ? g.notas.filter((n) => n.saldoPal > 0)
+            ? g.notas.filter((n) => n.saldoCx > 0)
             : filtro === "usadas"
-              ? g.notas.filter((n) => n.saldoPal <= 0)
+              ? g.notas.filter((n) => n.saldoCx <= 0)
               : g.notas;
 
         if (notasDaAba.length === 0) return null;
@@ -185,9 +179,9 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
         return {
           ...g,
           notas,
-          saldoPalTotal: notas.reduce((acc, n) => acc + n.saldoPal, 0),
+          saldoCxTotal: notas.reduce((acc, n) => acc + n.saldoCx, 0),
           valorSaldoTotal: notas.reduce((acc, n) => acc + n.valorSaldo, 0),
-          recebidoPalTotal: notas.reduce((acc, n) => acc + n.inicialPal, 0),
+          recebidoCxTotal: notas.reduce((acc, n) => acc + n.inicialCx, 0),
         };
       })
       .filter((g): g is Grupo => g !== null);
@@ -245,10 +239,11 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
     .reduce((acc, p) => acc + Math.max(0, p.saldo), 0);
 
   // Estatisticas do topo, sempre sobre o conjunto inteiro (nao sobre o filtro).
-  const totalPaletes = grupos.reduce((acc, g) => acc + g.saldoPalTotal, 0);
-  const produtosComSaldo = grupos.filter((g) => g.saldoPalTotal > 0).length;
+  const totalCaixas = grupos.reduce((acc, g) => acc + g.saldoCxTotal, 0);
+  const totalPaletes = grupos.reduce((acc, g) => acc + (paletesDe(g.saldoCxTotal, g.cxp) ?? 0), 0);
+  const produtosComSaldo = grupos.filter((g) => g.saldoCxTotal > 0).length;
   const ofsAtivas = new Set(
-    grupos.flatMap((g) => g.notas.filter((n) => n.saldoPal > 0).map((n) => n.ofId))
+    grupos.flatMap((g) => g.notas.filter((n) => n.saldoCx > 0).map((n) => n.ofId))
   ).size;
 
   function toggleGrupo(key: string) {
@@ -265,13 +260,13 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
       <header className="mb-5">
         <h1 className="page-title">Saldo por produto</h1>
         <p className="page-subtitle">
-          Paletes disponíveis por produto e por OF. Para dar entrada, use a tela de Estoque.
+          Caixas disponíveis por produto e por OF. Para dar entrada, use a tela de Estoque.
         </p>
 
         <div className="flex flex-wrap items-center mt-5">
           <div className="kpi">
-            <span className="kpi-valor text-emerald-400">{fmt(totalPaletes)}</span>
-            <span className="kpi-rotulo">Paletes disponíveis</span>
+            <span className="kpi-valor text-emerald-400">{fmt(totalCaixas)}</span>
+            <span className="kpi-rotulo">Caixas disponíveis · {fmt(totalPaletes)} pal</span>
           </div>
           <div className="kpi">
             <span className="kpi-valor text-white">{produtosComSaldo}</span>
@@ -400,8 +395,10 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
           <div className="saldo-lista">
             {gruposFiltrados.map((grupo) => {
               const aberto = gruposAbertos.has(grupo.key) || !!busca;
-              const zerado = grupo.saldoPalTotal <= 0;
-              const comSaldo = grupo.notas.filter((n) => n.saldoPal > 0).length;
+              const zerado = grupo.saldoCxTotal <= 0;
+              const caixasDoGrupo = filtro === "usadas" ? grupo.recebidoCxTotal : grupo.saldoCxTotal;
+              const paletesDoGrupo = paletesDe(caixasDoGrupo, grupo.cxp);
+              const comSaldo = grupo.notas.filter((n) => n.saldoCx > 0).length;
               const qtdOfs = grupo.notas.length;
               const ofPlural = qtdOfs === 1 ? "OF" : "OFs";
               const usadas = filtro === "usadas";
@@ -435,11 +432,14 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
                       {/* Em "Usadas" o saldo e sempre zero: o numero util ali e
                           quanto ja passou por essas notas. */}
                       <span className="kpi-rotulo hidden sm:block">
-                        {usadas ? "Paletes usados" : "Paletes disp."}
+                        {usadas ? "Caixas usadas" : "Caixas disp."}
                       </span>
                       <span className="saldo-total block" data-zerado={zerado}>
-                        {fmt(usadas ? grupo.recebidoPalTotal : grupo.saldoPalTotal)}
+                        {fmt(caixasDoGrupo)}
                       </span>
+                      {paletesDoGrupo !== null && paletesDoGrupo > 0 && (
+                        <span className="block font-mono text-[11px] text-brand-light">{fmt(paletesDoGrupo)} pal</span>
+                      )}
                       {!usadas && grupo.valorSaldoTotal > 0 && (
                         <span className="block font-mono text-[11px] text-brand-light">
                           {fmtMoeda(grupo.valorSaldoTotal)}
@@ -456,11 +456,12 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
                     <div>
                       <div className="pl-[72px] pr-[18px] pb-4 pt-0.5 max-sm:pl-[18px]">
                         {grupo.notas.map((item) => {
-                          const notaZerada = item.saldoPal <= 0;
+                          const notaZerada = item.saldoCx <= 0;
+                          const paletesDaNota = paletesDe(item.saldoCx, item.cxp);
                           // Proporcao do que ainda resta desta OF, para bater com o
                           // "X de Y" ao lado -- ambos usam o recebido como base.
-                          const pct = item.inicialPal > 0
-                            ? Math.max(4, Math.round((item.saldoPal / item.inicialPal) * 100))
+                          const pct = item.inicialCx > 0
+                            ? Math.max(4, Math.round((item.saldoCx / item.inicialCx) * 100))
                             : 4;
 
                           return (
@@ -487,8 +488,11 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
                                     notaZerada ? "text-brand-muted" : "text-emerald-400"
                                   }`}
                                 >
-                                  {fmt(item.saldoPal)} de {fmt(item.inicialPal)} pal
+                                  {fmt(item.saldoCx)} de {fmt(item.inicialCx)} cx
                                 </span>
+                                {paletesDaNota !== null && !notaZerada && (
+                                  <span className="font-mono text-[11px] text-brand-light">{fmt(paletesDaNota)} pal</span>
+                                )}
 
                                 {editando === item.nota.id ? (
                                   <span className="flex flex-col items-end gap-1">
@@ -506,7 +510,7 @@ export default function OrdensFrete({ ofsIniciais, saldos, podeEditar = false }:
                                       />
                                       <button
                                         type="button"
-                                        onClick={() => salvarValor(item.nota.id)}
+                                        onClick={() => salvarValor(item.nota.ids)}
                                         disabled={salvandoValor}
                                         className="mov-icon-btn"
                                         title="Salvar valor"

@@ -4,6 +4,7 @@ import { useState, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@iconify/react";
 import { Movimentacao, Produto, OrdemFrete, NotaSaldo } from "@/types";
+import { agruparPor } from "@/lib/notasJuntas";
 import PainelMovimentacao, { Modo } from "./PainelMovimentacao";
 import { excluirMovimentacao } from "./actions";
 import Toast from "@/components/shared/Toast";
@@ -37,8 +38,16 @@ export default function TabelaEstoque({ movimentacoes, produtos, ofs, saldos, no
   const [toast, setToast] = useState<string | null>(null);
   const painelRef = useRef<HTMLDivElement>(null);
 
+  // A mesma NF lancada em duas linhas (no mesmo instante) aparece somada. As
+  // movimentacoes avulsas ficam como estao: o botao Excluir e de cada uma.
   const movimentacoesFiltradas = useMemo(() =>
-    movimentacoes.filter((mov) => toLocalDateStr(mov.created_at) === dataSelecionada),
+    agruparPor(
+      movimentacoes.filter((mov) => toLocalDateStr(mov.created_at) === dataSelecionada),
+      (m) =>
+        m.nota_id || m.baixa_id
+          ? [m.created_at, m.tipo, m.produto_id, m.nota_fiscal, m.of_saida].join("|")
+          : m.id
+    ).map((partes) => ({ ...partes[0], quantidade: partes.reduce((soma, m) => soma + m.quantidade, 0) })),
     [movimentacoes, dataSelecionada]
   );
 
