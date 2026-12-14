@@ -19,12 +19,12 @@ export default async function EstoquePage() {
       .limit(10000),
     supabase
       .from("produtos")
-      .select("id, nome, unidade, caixas_por_palete")
+      .select("id, nome, codigo, unidade, caixas_por_palete")
       .eq("tenant_id", tenant.id)
       .order("nome"),
     supabase
       .from("ofs")
-      .select("*, notas(*, produtos(id, nome, unidade, caixas_por_palete))")
+      .select("*, notas(*, produtos(id, nome, codigo, unidade, caixas_por_palete))")
       .eq("tenant_id", tenant.id)
       .order("created_at", { ascending: false })
       .limit(2000),

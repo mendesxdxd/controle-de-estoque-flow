@@ -158,6 +158,7 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
         const pal = paletesDaLinha(item);
         return {
           produto: produto?.nome ?? null,
+          codigo: produto?.codigo,
           nfProduto: item.numero.trim() || null,
           quantidade: calcularQtdCaixas(item),
           detalhe: pal > 0 ? `≈ ${pal} pal` : null,
@@ -225,7 +226,7 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
           {/* Os titulos aparecem uma vez so; no celular cada linha vira cartao. */}
           <div className="es-cab es-grade-entrada" aria-hidden="true">
             <span className="es-rotulo">Produto</span>
-            <span className="es-rotulo">NF do produto{notaObrigatoria ? " *" : ""}</span>
+            <span className="es-rotulo">NF produto{notaObrigatoria ? " *" : ""}</span>
             <span className="es-rotulo">Caixas</span>
             <span className="es-rotulo">R$ / caixa</span>
             <span />
@@ -235,6 +236,7 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
             const qtdEmCaixas = calcularQtdCaixas(item);
             const palDaLinha = paletesDaLinha(item);
             const valor = parseFloat(item.valor);
+            const codigo = produtos.find((p) => p.id === item.produto_id)?.codigo;
             const nfRepetida =
               repetida?.campo === "produto" && !!item.numero.trim() && normalizarNf(item.numero) === repetida.nf;
 
@@ -252,9 +254,11 @@ export default function FormularioEntrada({ produtos, ofs, notaObrigatoria, onFe
                     {produtos.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.nome}{p.unidade && p.unidade !== "cx" ? ` (${p.unidade})` : ""}
+                        {p.codigo ? ` · ${p.codigo}` : ""}
                       </option>
                     ))}
                   </select>
+                  {codigo && <span className="es-calculo es-codigo">cód. {codigo}</span>}
                 </div>
 
                 <div className="es-inteira min-w-0">

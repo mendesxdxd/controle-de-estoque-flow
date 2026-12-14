@@ -7,6 +7,7 @@ import { Aviso } from "./CamposMov";
 
 export type ManifestoItem = {
   produto: string | null;
+  codigo?: string | null;
   nfProduto?: string | null;
   nfPalete?: string | null;
   quantidade: number;
@@ -105,9 +106,9 @@ export default function Manifesto({
                   <span className="font-bold text-white min-w-0">{item.produto}</span>
                   <span className="es-forte shrink-0">{fmt(item.quantidade)}</span>
                 </div>
-                {(item.nfProduto || item.nfPalete) && (
+                {(item.codigo || item.nfProduto || item.nfPalete) && (
                   <span className="es-detalhe">
-                    {[item.nfProduto && `NF ${item.nfProduto}`, item.nfPalete && `NF pal ${item.nfPalete}`]
+                    {[item.codigo && `cód. ${item.codigo}`, item.nfProduto && `NF ${item.nfProduto}`, item.nfPalete && `NF pal ${item.nfPalete}`]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>

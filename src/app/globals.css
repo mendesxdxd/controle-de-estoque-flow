@@ -930,6 +930,10 @@
 
   /* O nome do produto precisa caber inteiro: "NINHO" e "NINHO ZL" cortados
      ficam iguais e viram lancamento errado. */
+  /* O codigo ja vai no fim do nome; embaixo so onde o campo estreito o corta. */
+  @container (min-width: 760px) {
+    .es-codigo { display: none; }
+  }
   @container (max-width: 999px) {
     .es-linha select.es-input { font-size: 13px; letter-spacing: -0.02em; padding-left: 9px; padding-right: 4px; }
   }

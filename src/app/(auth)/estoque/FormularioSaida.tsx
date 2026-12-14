@@ -25,6 +25,7 @@ type NotaDisp = {
   partes: Parte[];
   produtoId: string;
   produtoNome: string;
+  codigo: string | null;
   ofId: string;
   ofNumero: string;
   nfProduto: string | null;
@@ -117,6 +118,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
           partes,
           produtoId: n.produto_id,
           produtoNome: n.produtos?.nome ?? "Produto",
+          codigo: n.produtos?.codigo ?? null,
           ofId: of.id,
           ofNumero: of.numero,
           nfProduto: n.numero,
@@ -170,10 +172,9 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
   }, [notasDisp]);
 
   const produtos = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const n of notasDisp) m.set(n.produtoId, n.produtoNome);
-    return [...m.entries()]
-      .map(([id, nome]) => ({ id, nome }))
+    const m = new Map<string, { id: string; nome: string; codigo: string | null }>();
+    for (const n of notasDisp) m.set(n.produtoId, { id: n.produtoId, nome: n.produtoNome, codigo: n.codigo });
+    return [...m.values()]
       .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   }, [notasDisp]);
 
@@ -272,6 +273,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
       const qtd = Number(l.quantidade) || 0;
       return {
         produto: nota.produtoNome,
+        codigo: nota.codigo,
         nfProduto: nota.nfProduto,
         nfPalete: nota.nfPalete,
         quantidade: qtd,
@@ -445,6 +447,7 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
             const excedeu = excedeuLinha(linha);
             const quebrado = quebradoDaLinha(linha);
             const qtd = Number(linha.quantidade) || 0;
+            const codigo = produtos.find((p) => p.id === linha.produtoId)?.codigo;
 
             // Notas do produto da linha, tirando as ja usadas em outras linhas.
             const opcoesNota = notasDisp.filter(
@@ -465,9 +468,10 @@ export default function FormularioSaida({ ofs, saldos, onFechar, onSucesso }: Pr
                   >
                     <option value="">Selecione...</option>
                     {produtos.map((p) => (
-                      <option key={p.id} value={p.id}>{p.nome}</option>
+                      <option key={p.id} value={p.id}>{p.nome}{p.codigo ? ` · ${p.codigo}` : ""}</option>
                     ))}
                   </select>
+                  {codigo && <span className="es-calculo es-codigo">cód. {codigo}</span>}
                 </div>
 
                 <div className="es-inteira min-w-0">
